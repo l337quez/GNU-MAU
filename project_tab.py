@@ -2,12 +2,14 @@ import sys
 import os
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit, QTextEdit, QPushButton,
                                QListWidgetItem, QHBoxLayout, QFileDialog, QTableWidget, QTableWidgetItem,
-                               QHeaderView, QCompleter, QApplication, QCheckBox, QComboBox)
+                               QHeaderView, QCompleter, QApplication, QCheckBox, QComboBox,
+                               QAbstractItemView)
 from PySide6.QtCore import Slot, Qt, QStringListModel, QSize
 import json
 from PySide6.QtGui import QIcon, QClipboard, QPixmap, QMovie, QPainter
 from bson.objectid import ObjectId
-from utils import get_resource_path, make_relative_path, open_system_terminal, open_browser
+from utils import (SECRET_MASK, get_fa_icon, get_resource_path, make_relative_path,
+                   open_system_terminal, open_browser)
 from i18n import tr
 
 # Tamaño cuadrado uniforme del botón de preview y de su lienzo de icono.
@@ -102,35 +104,50 @@ class ProjectTab(QWidget):
         layout.addWidget(self.description_label)
         layout.addWidget(self.description_input)
 
-        # ── Toolbar: Key | Value | Action | Category ────────────────────────
+        # ── Key-value registration ──────────────────────────────────────────
+        self.register_kv_label = QLabel(tr("register_key_value"))
+        layout.addWidget(self.register_kv_label)
+
         self.toolbar_layout = QHBoxLayout()
-        self.toolbar_layout.setSpacing(8)
+        self.toolbar_layout.setSpacing(6)
 
         self.info_name_input = QLineEdit()
         self.info_name_input.setPlaceholderText(tr("key_placeholder"))
+        self.info_name_input.setMinimumWidth(90)
 
         self.info_value_input = QLineEdit()
         self.info_value_input.setPlaceholderText(tr("value_placeholder"))
+        self.info_value_input.setMinimumWidth(110)
 
         self.action_selector = QComboBox()
         self.action_selector.addItems([tr("action_none"), tr("action_terminal"), tr("action_browser")])
-        self.action_selector.setFixedWidth(120)
+        self.action_selector.setMinimumWidth(155)
+        self.action_selector.setSizeAdjustPolicy(QComboBox.AdjustToContents)
 
         # Category selector — editable para escribir nueva categoría
         self.category_selector = QComboBox()
         self.category_selector.setEditable(True)
         self.category_selector.setInsertPolicy(QComboBox.NoInsert)
         self.category_selector.lineEdit().setPlaceholderText(tr("category_placeholder"))
-        self.category_selector.setFixedWidth(128)
+        self.category_selector.setMinimumWidth(160)
+        self.category_selector.setMaximumWidth(220)
         self._cat_completer = QCompleter(self)
         self._cat_completer.setCaseSensitivity(Qt.CaseInsensitive)
         self._cat_completer.setFilterMode(Qt.MatchContains)
         self.category_selector.setCompleter(self._cat_completer)
 
-        self.toolbar_layout.addWidget(self.info_name_input)
-        self.toolbar_layout.addWidget(self.info_value_input)
-        self.toolbar_layout.addWidget(self.action_selector)
-        self.toolbar_layout.addWidget(self.category_selector)
+        self.secret_checkbox = QCheckBox(tr("secret_field"))
+        self.secret_checkbox.setIcon(get_fa_icon("lock", color="#9cdcfe", size=14))
+        self.secret_checkbox.setIconSize(QSize(14, 14))
+        self.secret_checkbox.setToolTip(tr("secret_field_tooltip"))
+        self.secret_checkbox.setCursor(Qt.PointingHandCursor)
+        self.secret_checkbox.toggled.connect(self._toggle_secret_mode)
+
+        self.toolbar_layout.addWidget(self.info_name_input, 2)
+        self.toolbar_layout.addWidget(self.info_value_input, 2)
+        self.toolbar_layout.addWidget(self.action_selector, 0)
+        self.toolbar_layout.addWidget(self.category_selector, 1)
+        self.toolbar_layout.addWidget(self.secret_checkbox, 0)
 
         layout.addLayout(self.toolbar_layout)
 
@@ -139,6 +156,7 @@ class ProjectTab(QWidget):
         self.additional_info_table.setHorizontalHeaderLabels([tr("table_key"), tr("table_value"), tr("table_actions")])
         self.additional_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.additional_info_table.setAlternatingRowColors(True)
+        self.additional_info_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.additional_info_table.verticalHeader().setVisible(False)
         layout.addWidget(self.additional_info_table)
 
@@ -210,19 +228,32 @@ class ProjectTab(QWidget):
 
         self.save_project_metadata()
 
+    def _toggle_secret_mode(self, checked):
+        """Conmuta el campo de valor entre texto visible y contraseña."""
+        self.info_value_input.setEchoMode(
+            QLineEdit.Password if checked else QLineEdit.Normal
+        )
+
     def add_project_info_logic(self, name, value):
         idx = self.action_selector.currentIndex()
         action_type = [None, "terminal", "browser"][idx]
         category = self.category_selector.currentText().strip()
+        is_secret = self.secret_checkbox.isChecked()
 
-        info_data = {"value": value, "action": action_type, "category": category}
+        info_data = {
+            "value": value,
+            "action": action_type,
+            "category": category,
+            "is_secret": is_secret,
+        }
         self.main_window.current_project_info[name] = info_data
-        self.add_info_item(name, value, action_type)
+        self.add_info_item(name, value, action_type, is_secret=is_secret)
 
         self.info_name_input.clear()
         self.info_value_input.clear()
         self.action_selector.setCurrentIndex(0)
         self.category_selector.setCurrentIndex(0)
+        self.secret_checkbox.setChecked(False)
 
         self._refresh_category_selector()
         self._sync_info_tab_filter()
@@ -395,21 +426,28 @@ class ProjectTab(QWidget):
             value = info_item["value"] if isinstance(info_item, dict) else info_item
 
             action = "none"
+            is_secret = False
             if isinstance(info_item, dict):
                 action = info_item.get("action")
                 if not action and info_item.get("terminal"):
                     action = "terminal"
+                is_secret = bool(info_item.get("is_secret", False))
 
-            self.add_info_item(key, value, action)
+            self.add_info_item(key, value, action, is_secret=is_secret)
 
     def clear_table(self):
         self.additional_info_table.setRowCount(0)
 
-    def add_info_item(self, key, value, action=None):
+    def add_info_item(self, key, value, action=None, is_secret=False):
         row_position = self.additional_info_table.rowCount()
         self.additional_info_table.insertRow(row_position)
         self.additional_info_table.setItem(row_position, 0, QTableWidgetItem(key))
-        self.additional_info_table.setItem(row_position, 1, QTableWidgetItem(value))
+
+        value_item = QTableWidgetItem(SECRET_MASK if is_secret else value)
+        value_item.setData(Qt.UserRole, value)
+        value_item.setData(Qt.UserRole + 1, bool(is_secret))
+        value_item.setData(Qt.UserRole + 2, False)
+        self.additional_info_table.setItem(row_position, 1, value_item)
 
         actions_widget = QWidget()
         actions_layout = QHBoxLayout()
@@ -417,11 +455,30 @@ class ProjectTab(QWidget):
         actions_layout.setSpacing(2)
         actions_widget.setLayout(actions_layout)
 
+        if is_secret:
+            reveal_btn = QPushButton()
+            reveal_btn.setProperty("mau_role", "reveal")
+            reveal_btn.setIcon(get_fa_icon("eye", color="#9cdcfe", size=14))
+            reveal_btn.setIconSize(QSize(14, 14))
+            reveal_btn.setMaximumSize(24, 24)
+            reveal_btn.setCursor(Qt.PointingHandCursor)
+            reveal_btn.setToolTip(tr("reveal_secret"))
+            reveal_btn.clicked.connect(
+                lambda checked=False, item=value_item, btn=reveal_btn: self._toggle_secret_row(item, btn)
+            )
+            actions_layout.addWidget(reveal_btn)
+
         copy_button = QPushButton()
+        copy_button.setProperty("mau_role", "copy")
         copy_button.setIcon(QIcon(get_resource_path("assets/icons/icon_copy.png")))
         copy_button.setMaximumSize(24, 24)
-        copy_button.setToolTip("Copy to clipboard")
-        copy_button.clicked.connect(lambda: self.copy_to_clipboard(value))
+        copy_button.setCursor(Qt.PointingHandCursor)
+        copy_button.setToolTip(tr("copy_tooltip"))
+        copy_button.clicked.connect(
+            lambda checked=False, k=key, item=value_item: self.copy_to_clipboard(
+                item.data(Qt.UserRole), k
+            )
+        )
         actions_layout.addWidget(copy_button)
 
         if action == "terminal":
@@ -431,7 +488,7 @@ class ProjectTab(QWidget):
                 term_btn.setText(">_")
             term_btn.setMaximumSize(24, 24)
             term_btn.setToolTip("Run in Terminal")
-            term_btn.clicked.connect(lambda: open_system_terminal(value))
+            term_btn.clicked.connect(lambda checked=False, v=value: open_system_terminal(v))
             actions_layout.addWidget(term_btn)
 
         elif action == "browser":
@@ -441,26 +498,75 @@ class ProjectTab(QWidget):
                 web_btn.setText("🌐")
             web_btn.setMaximumSize(24, 24)
             web_btn.setToolTip("Open in Browser")
-            web_btn.clicked.connect(lambda: open_browser(value))
+            web_btn.clicked.connect(lambda checked=False, v=value: open_browser(v))
             actions_layout.addWidget(web_btn)
 
         self.additional_info_table.setCellWidget(row_position, 2, actions_widget)
 
+    def _toggle_secret_row(self, value_item, reveal_btn):
+        """Muestra u oculta el valor real de una fila secreta."""
+        if not value_item.data(Qt.UserRole + 1):
+            return
+
+        is_revealed = bool(value_item.data(Qt.UserRole + 2))
+        real_value = value_item.data(Qt.UserRole) or ""
+
+        if is_revealed:
+            value_item.setText(SECRET_MASK)
+            value_item.setData(Qt.UserRole + 2, False)
+            reveal_btn.setIcon(get_fa_icon("eye", color="#9cdcfe", size=14))
+            reveal_btn.setToolTip(tr("reveal_secret"))
+        else:
+            value_item.setText(real_value)
+            value_item.setData(Qt.UserRole + 2, True)
+            reveal_btn.setIcon(get_fa_icon("eye-slash", color="#9cdcfe", size=14))
+            reveal_btn.setToolTip(tr("hide_secret"))
+
     @Slot()
-    def copy_to_clipboard(self, text):
+    def copy_to_clipboard(self, text, key=None):
         clipboard = QApplication.clipboard()
         clipboard.setText(text)
+        if key and hasattr(self.main_window, "show_snackbar"):
+            self.main_window.show_snackbar(
+                tr("copied_key_success").format(key=key), 2500
+            )
 
     def retranslate_ui(self):
-        from i18n import tr
         self.name_label.setText(tr("project_name"))
         self.description_label.setText(tr("project_description"))
+        self.register_kv_label.setText(tr("register_key_value"))
         self.info_name_input.setPlaceholderText(tr("key_placeholder"))
         self.info_value_input.setPlaceholderText(tr("value_placeholder"))
         self.category_selector.lineEdit().setPlaceholderText(tr("category_placeholder"))
+        self.secret_checkbox.setText(tr("secret_field"))
+        self.secret_checkbox.setToolTip(tr("secret_field_tooltip"))
         self.additional_info_table.setHorizontalHeaderLabels([
             tr("table_key"), tr("table_value"), tr("table_actions")
         ])
         self.save_all_button.setText(tr("btn_save"))
         self.change_icon_button.setText("")
         self.change_icon_button.setToolTip(tr("btn_gif"))
+
+        # Opciones de acción preservando el índice seleccionado
+        current_idx = self.action_selector.currentIndex()
+        self.action_selector.blockSignals(True)
+        self.action_selector.clear()
+        self.action_selector.addItems([
+            tr("action_none"), tr("action_terminal"), tr("action_browser")
+        ])
+        self.action_selector.setCurrentIndex(max(0, min(current_idx, 2)))
+        self.action_selector.blockSignals(False)
+
+        # Tooltips de copiar/revelar en las filas existentes
+        for row in range(self.additional_info_table.rowCount()):
+            value_item = self.additional_info_table.item(row, 1)
+            actions_widget = self.additional_info_table.cellWidget(row, 2)
+            if not actions_widget or not value_item:
+                continue
+            revealed = bool(value_item.data(Qt.UserRole + 2))
+            for btn in actions_widget.findChildren(QPushButton):
+                role = btn.property("mau_role")
+                if role == "copy":
+                    btn.setToolTip(tr("copy_tooltip"))
+                elif role == "reveal":
+                    btn.setToolTip(tr("hide_secret") if revealed else tr("reveal_secret"))

@@ -45,6 +45,15 @@ TRANSLATIONS = {
         "table_actions": "Actions",
         "btn_save": "💾 Save",
         "btn_gif": "🖼️ Gif",
+        "register_key_value": "Register key-value",
+        "secret_field": "Secret",
+        "secret_field_tooltip": "Mask this value in tables (can be revealed or copied safely)",
+        "reveal_secret": "Show secret value",
+        "hide_secret": "Hide secret value",
+        "copy_tooltip": "Copy to clipboard",
+        "copied_key_success": "✓ Copied '{key}' to clipboard!",
+        "search_by_key": "Search by key...",
+        "all_categories": "All categories",
         
         # Todo Tab
         "view_list": "📋 List View",
@@ -137,6 +146,15 @@ TRANSLATIONS = {
         "table_actions": "Acciones",
         "btn_save": "💾 Guardar",
         "btn_gif": "🖼️ Gif",
+        "register_key_value": "Registrar clave valor",
+        "secret_field": "Secreto",
+        "secret_field_tooltip": "Oculta este valor en las tablas (se puede revelar o copiar de forma segura)",
+        "reveal_secret": "Mostrar valor secreto",
+        "hide_secret": "Ocultar valor secreto",
+        "copy_tooltip": "Copiar al portapapeles",
+        "copied_key_success": "✓ ¡'{key}' copiado al portapapeles!",
+        "search_by_key": "Buscar por clave...",
+        "all_categories": "Todas las categorías",
         
         # Todo Tab
         "view_list": "📋 Vista Lista",

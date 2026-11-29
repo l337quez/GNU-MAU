@@ -3,6 +3,8 @@ import html
 import json
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QTextBlockFormat 
 
+SECRET_MASK = "••••••••••••"
+
 # Optional dotenv import so the app can start even if python-dotenv
 # is not yet installed in the active environment.
 try:
