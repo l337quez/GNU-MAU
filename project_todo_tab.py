@@ -4,14 +4,14 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QLineEdit, QAbstractItemView, QMessageBox,
     QApplication, QLabel, QSplitter, QStackedWidget
 )
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QTimer, Qt, QSize
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QFont
 # Other imports
 from bson.objectid import ObjectId
 # MAU imports
 from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
-from utils import clean_text_format, format_project_header
+from utils import clean_text_format, format_project_header, get_fa_icon
 from i18n import tr
 from kanban_view import KanbanBoardWidget
 
@@ -73,7 +73,7 @@ class ProjectTodoTab(QWidget):
 
         # Buscador de tareas (hereda el tema activo)
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText(tr("search_tasks_placeholder", "🔍 Search tasks..."))
+        self.search_input.setPlaceholderText(tr("search_tasks_placeholder", "Search tasks..."))
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setStyleSheet("""
             QLineEdit {
@@ -82,11 +82,17 @@ class ProjectTodoTab(QWidget):
                 font-size: 13px;
             }
         """)
+        self.search_input.addAction(
+            get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
+            QLineEdit.LeadingPosition,
+        )
         self.search_input.textChanged.connect(self.on_search_changed)
         self.top_control_layout.addWidget(self.search_input, stretch=1)
 
         # Botón Nueva Tarea (funciona en ambas vistas)
-        self.top_add_task_btn = QPushButton(tr("new_list", "➕ New Task"))
+        self.top_add_task_btn = QPushButton(tr("new_list", "New Task"))
+        self.top_add_task_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.top_add_task_btn.setIconSize(QSize(14, 14))
         self.top_add_task_btn.setCursor(Qt.PointingHandCursor)
         self.top_add_task_btn.setFixedHeight(30)
         self.top_add_task_btn.setStyleSheet("""
@@ -106,19 +112,25 @@ class ProjectTodoTab(QWidget):
         self.top_control_layout.addWidget(self.top_add_task_btn)
 
         # Botón Agregar Columna (activo en vista Board)
-        self.add_column_btn = QPushButton(tr("add_column", "➕ Add Column"))
+        self.add_column_btn = QPushButton(tr("add_column", "Add Column"))
+        self.add_column_btn.setIcon(get_fa_icon("table-columns", color="#9cdcfe", size=14))
+        self.add_column_btn.setIconSize(QSize(14, 14))
         self.add_column_btn.setCursor(Qt.PointingHandCursor)
         self.add_column_btn.setFixedHeight(30)
         self.add_column_btn.clicked.connect(self.add_column_clicked)
         self.top_control_layout.addWidget(self.add_column_btn)
 
-        # Selector segmentado de vista: [ 📋 List ] [ 📊 Board ] (cambio en 1 clic sin desplazamientos)
-        self.btn_view_list = QPushButton(tr("view_list", "📋 List"))
+        # Selector segmentado de vista: [ List ] [ Board ] (cambio en 1 clic sin desplazamientos)
+        self.btn_view_list = QPushButton(tr("view_list", "List"))
+        self.btn_view_list.setIcon(get_fa_icon("list", color="#ffffff", size=14))
+        self.btn_view_list.setIconSize(QSize(14, 14))
         self.btn_view_list.setCursor(Qt.PointingHandCursor)
         self.btn_view_list.setFixedHeight(30)
         self.btn_view_list.clicked.connect(self.switch_to_list_view)
 
-        self.btn_view_board = QPushButton(tr("view_board", "📊 Board"))
+        self.btn_view_board = QPushButton(tr("view_board", "Board"))
+        self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#9cdcfe", size=14))
+        self.btn_view_board.setIconSize(QSize(14, 14))
         self.btn_view_board.setCursor(Qt.PointingHandCursor)
         self.btn_view_board.setFixedHeight(30)
         self.btn_view_board.clicked.connect(self.switch_to_board_view)
@@ -147,13 +159,19 @@ class ProjectTodoTab(QWidget):
         self.todo_list_widget.itemClicked.connect(self.select_todo_item)
         
         self.add_button = QPushButton(tr("new_list"))
+        self.add_button.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.add_button.setIconSize(QSize(14, 14))
         self.add_button.clicked.connect(self.create_new_todo)
 
         self.refresh_button = QPushButton(tr("refresh"))
+        self.refresh_button.setIcon(get_fa_icon("rotate", color="#9cdcfe", size=14))
+        self.refresh_button.setIconSize(QSize(14, 14))
         self.refresh_button.clicked.connect(self.load_todos)
         
         # Botón Eliminar
         self.delete_button = QPushButton(tr("delete_list"))
+        self.delete_button.setIcon(get_fa_icon("trash", color="#ff4d4d", size=14))
+        self.delete_button.setIconSize(QSize(14, 14))
         self.delete_button.setStyleSheet("color: #ff4d4d;")
         self.delete_button.clicked.connect(self.delete_current_todo)
 
@@ -172,6 +190,8 @@ class ProjectTodoTab(QWidget):
 
         self.toolbar_layout = QHBoxLayout()
         self.checkbox_button = QPushButton(tr("insert_task"))
+        self.checkbox_button.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.checkbox_button.setIconSize(QSize(14, 14))
         self.checkbox_button.clicked.connect(self.insert_checkbox_at_cursor)
         self.toolbar_layout.addWidget(self.checkbox_button)
 
@@ -180,7 +200,9 @@ class ProjectTodoTab(QWidget):
         self.emoji_button.clicked.connect(self.open_emoji_picker)
         self.toolbar_layout.addWidget(self.emoji_button)
 
-        self.clean_button = QPushButton("🧹")
+        self.clean_button = QPushButton()
+        self.clean_button.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.clean_button.setIconSize(QSize(14, 14))
         self.clean_button.setFixedWidth(35) 
         self.clean_button.setToolTip(tr("clean_format"))
         self.clean_button.clicked.connect(lambda: clean_text_format(self.text_editor, self.save_current_todo))
@@ -192,7 +214,9 @@ class ProjectTodoTab(QWidget):
         self.bold_btn.clicked.connect(self.toggle_bold) 
         self.toolbar_layout.addWidget(self.bold_btn)
 
-        self.copy_btn = QPushButton("📋")
+        self.copy_btn = QPushButton()
+        self.copy_btn.setIcon(get_fa_icon("copy", color="#9cdcfe", size=14))
+        self.copy_btn.setIconSize(QSize(14, 14))
         self.copy_btn.setFixedWidth(35)
         self.copy_btn.setToolTip(tr("copy_tasks"))
         self.copy_btn.clicked.connect(self.copy_to_clipboard)
@@ -388,6 +412,8 @@ class ProjectTodoTab(QWidget):
             }
         """
         if active_idx == 0:
+            self.btn_view_list.setIcon(get_fa_icon("list", color="#ffffff", size=14))
+            self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#9cdcfe", size=14))
             self.btn_view_list.setStyleSheet(active_style)
             self.btn_view_board.setStyleSheet(inactive_style)
             self.add_column_btn.setEnabled(False)
@@ -402,6 +428,8 @@ class ProjectTodoTab(QWidget):
                 }
             """)
         else:
+            self.btn_view_list.setIcon(get_fa_icon("list", color="#9cdcfe", size=14))
+            self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#ffffff", size=14))
             self.btn_view_list.setStyleSheet(inactive_style)
             self.btn_view_board.setStyleSheet(active_style)
             self.add_column_btn.setEnabled(True)
@@ -539,11 +567,12 @@ class ProjectTodoTab(QWidget):
         self.clean_button.setToolTip(tr("clean_format"))
         self.bold_btn.setToolTip(tr("bold"))
         self.copy_btn.setToolTip(tr("copy_tasks"))
-        self.top_add_task_btn.setText(tr("new_list", "➕ New Task"))
-        self.search_input.setPlaceholderText(tr("search_tasks_placeholder", "🔍 Search tasks..."))
-        self.add_column_btn.setText(tr("add_column", "➕ Add Column"))
-        self.btn_view_list.setText(tr("view_list", "📋 List"))
-        self.btn_view_board.setText(tr("view_board", "📊 Board"))
+        self.top_add_task_btn.setText(tr("new_list", "New Task"))
+        self.search_input.setPlaceholderText(tr("search_tasks_placeholder", "Search tasks..."))
+        self.add_column_btn.setText(tr("add_column", "Add Column"))
+        self.btn_view_list.setText(tr("view_list", "List"))
+        self.btn_view_board.setText(tr("view_board", "Board"))
+        self.update_view_buttons(self.view_stack.currentIndex())
         if self.todo_list_widget.count() == 0:
             self.title_input.setPlaceholderText(tr("no_tasks_placeholder"))
         else:

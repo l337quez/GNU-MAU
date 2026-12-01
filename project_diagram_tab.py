@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
 from PySide6.QtCore import Qt, Slot, QByteArray, QObject, QEvent
 import os
 import json
-from utils import format_project_header
+from utils import format_project_header, get_fa_icon
 
 from qtpynodeeditor import (FlowScene, FlowView, DataModelRegistry, 
                             NodeDataModel, PortType, NodeDataType,
@@ -1015,11 +1015,15 @@ class ProjectDiagramTab(QWidget):
         self.bottom_buttons_layout = QVBoxLayout()
         self.bottom_buttons_layout.setSpacing(5)
         
-        self.new_btn = QPushButton("📄 New")
+        self.new_btn = QPushButton("New")
+        self.new_btn.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
+        self.new_btn.setIconSize(QSize(14, 14))
         self.new_btn.setFixedHeight(32)
         self.new_btn.clicked.connect(self.create_new_diagram)
         
-        self.delete_btn = QPushButton("🗑️ Delete")
+        self.delete_btn = QPushButton("Delete")
+        self.delete_btn.setIcon(get_fa_icon("trash", color="#ff4d4d", size=14))
+        self.delete_btn.setIconSize(QSize(14, 14))
         self.delete_btn.setFixedHeight(32)
         self.delete_btn.setStyleSheet("color: #ff4d4d;")
         self.delete_btn.clicked.connect(self.delete_selected_diagram)
@@ -1033,14 +1037,20 @@ class ProjectDiagramTab(QWidget):
         self.editor_layout = QVBoxLayout(self.editor_group)
         
         self.toolbar = QHBoxLayout()
-        self.center_btn = QPushButton("🎯 Center View")
+        self.center_btn = QPushButton("Center View")
+        self.center_btn.setIcon(get_fa_icon("crosshairs", color="#9cdcfe", size=14))
+        self.center_btn.setIconSize(QSize(14, 14))
         self.center_btn.setFixedHeight(32)
         self.center_btn.clicked.connect(self.center_view)
         
-        self.clear_btn = QPushButton("🧹 Clear Scene")
+        self.clear_btn = QPushButton("Clear Scene")
+        self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.clear_btn.setIconSize(QSize(14, 14))
         self.clear_btn.clicked.connect(self.clear_scene)
         
-        self.export_img_btn = QPushButton("🖼️ Export Image")
+        self.export_img_btn = QPushButton("Export Image")
+        self.export_img_btn.setIcon(get_fa_icon("file-export", color="#9cdcfe", size=14))
+        self.export_img_btn.setIconSize(QSize(14, 14))
         self.export_img_btn.setFixedHeight(32)
         self.export_img_btn.clicked.connect(self.export_diagram_as_image)
         
@@ -1106,6 +1116,16 @@ class ProjectDiagramTab(QWidget):
     def retranslate_ui(self):
         if getattr(self, "current_project_name", ""):
             self.project_header_label.setText(format_project_header(self.current_project_name))
+        self.new_btn.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
+        self.new_btn.setIconSize(QSize(14, 14))
+        self.delete_btn.setIcon(get_fa_icon("trash", color="#ff4d4d", size=14))
+        self.delete_btn.setIconSize(QSize(14, 14))
+        self.center_btn.setIcon(get_fa_icon("crosshairs", color="#9cdcfe", size=14))
+        self.center_btn.setIconSize(QSize(14, 14))
+        self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.clear_btn.setIconSize(QSize(14, 14))
+        self.export_img_btn.setIcon(get_fa_icon("file-export", color="#9cdcfe", size=14))
+        self.export_img_btn.setIconSize(QSize(14, 14))
 
     def set_project_id(self, project_id):
         self.project_id = str(project_id)
@@ -1128,7 +1148,8 @@ class ProjectDiagramTab(QWidget):
         if os.path.exists(self.diagrams_dir):
             files = [f for f in os.listdir(self.diagrams_dir) if f.endswith('.json')]
             for f in files:
-                item = QListWidgetItem(f"📐 {f}")
+                item = QListWidgetItem(f)
+                item.setIcon(get_fa_icon("diagram-project", color="#9cdcfe", size=14))
                 item.setData(Qt.UserRole, os.path.join(self.diagrams_dir, f))
                 item.setFlags(item.flags() | Qt.ItemIsEditable)
                 item.setSizeHint(QSize(0, 30))
@@ -1235,7 +1256,7 @@ class ProjectDiagramTab(QWidget):
         if not current_item: return
         
         self.to_delete_path = current_item.data(Qt.UserRole)
-        name = current_item.text().replace("📐 ", "")
+        name = current_item.text()
         
         self.confirm_label.setText(f"Delete Diagram '{name}'?")
         self.confirmation_widget.setVisible(True)
@@ -1415,12 +1436,6 @@ class ProjectDiagramTab(QWidget):
             return
 
         new_name = item.text()
-        if new_name.startswith("📐 "):
-            new_name = new_name[2:]
-        else:
-            self.diagrams_list.blockSignals(True)
-            item.setText(f"📐 {new_name}")
-            self.diagrams_list.blockSignals(False)
             
         old_dir = os.path.dirname(old_path)
         new_path = os.path.join(old_dir, new_name)
@@ -1439,11 +1454,11 @@ class ProjectDiagramTab(QWidget):
                 # Fix up name to include .json if it didn't
                 final_name = os.path.basename(new_path)
                 self.diagrams_list.blockSignals(True)
-                item.setText(f"📐 {final_name}")
+                item.setText(final_name)
                 self.diagrams_list.blockSignals(False)
                 
             except Exception as e:
                 self.diagrams_list.blockSignals(True)
-                item.setText(f"📐 {os.path.basename(old_path)}")
+                item.setText(os.path.basename(old_path))
                 self.diagrams_list.blockSignals(False)
                 QMessageBox.critical(self, "Error", f"Could not rename diagram: {e}")

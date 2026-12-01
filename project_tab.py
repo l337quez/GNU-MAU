@@ -120,7 +120,10 @@ class ProjectTab(QWidget):
         self.info_value_input.setMinimumWidth(110)
 
         self.action_selector = QComboBox()
-        self.action_selector.addItems([tr("action_none"), tr("action_terminal"), tr("action_browser")])
+        self.action_selector.setIconSize(QSize(14, 14))
+        self.action_selector.addItem(get_fa_icon("ban", color="#9cdcfe", size=14), tr("action_none"))
+        self.action_selector.addItem(get_fa_icon("terminal", color="#9cdcfe", size=14), tr("action_terminal"))
+        self.action_selector.addItem(get_fa_icon("globe", color="#9cdcfe", size=14), tr("action_browser"))
         self.action_selector.setMinimumWidth(155)
         self.action_selector.setSizeAdjustPolicy(QComboBox.AdjustToContents)
 
@@ -496,7 +499,7 @@ class ProjectTab(QWidget):
             web_btn = QPushButton()
             web_btn.setIcon(QIcon(get_resource_path("assets/icons/browser.png")))
             if not os.path.exists(get_resource_path("assets/icons/browser.png")):
-                web_btn.setText("🌐")
+                web_btn.setIcon(get_fa_icon("globe", color="#9cdcfe", size=14))
             web_btn.setMaximumSize(24, 24)
             web_btn.setToolTip("Open in Browser")
             web_btn.clicked.connect(lambda checked=False, v=value: open_browser(v))
@@ -552,9 +555,9 @@ class ProjectTab(QWidget):
         current_idx = self.action_selector.currentIndex()
         self.action_selector.blockSignals(True)
         self.action_selector.clear()
-        self.action_selector.addItems([
-            tr("action_none"), tr("action_terminal"), tr("action_browser")
-        ])
+        self.action_selector.addItem(get_fa_icon("ban", color="#9cdcfe", size=14), tr("action_none"))
+        self.action_selector.addItem(get_fa_icon("terminal", color="#9cdcfe", size=14), tr("action_terminal"))
+        self.action_selector.addItem(get_fa_icon("globe", color="#9cdcfe", size=14), tr("action_browser"))
         self.action_selector.setCurrentIndex(max(0, min(current_idx, 2)))
         self.action_selector.blockSignals(False)
 

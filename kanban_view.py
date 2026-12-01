@@ -16,7 +16,7 @@ from bson.objectid import ObjectId
 
 from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
-from utils import clean_text_format
+from utils import clean_text_format, get_fa_icon
 from i18n import tr
 
 
@@ -248,7 +248,9 @@ class KanbanCardDialog(QDialog):
 
         # Toolbar for editor
         tb_layout = QHBoxLayout()
-        self.btn_insert_task = QPushButton(tr("insert_task", "☐ Insert task"))
+        self.btn_insert_task = QPushButton(tr("insert_task", "Insert task"))
+        self.btn_insert_task.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.btn_insert_task.setIconSize(QSize(14, 14))
         self.btn_insert_task.clicked.connect(self.insert_checkbox)
         tb_layout.addWidget(self.btn_insert_task)
 
@@ -257,7 +259,9 @@ class KanbanCardDialog(QDialog):
         self.btn_emoji.clicked.connect(self.open_emoji)
         tb_layout.addWidget(self.btn_emoji)
 
-        self.btn_clean = QPushButton("🧹")
+        self.btn_clean = QPushButton()
+        self.btn_clean.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.btn_clean.setIconSize(QSize(14, 14))
         self.btn_clean.setFixedWidth(35)
         self.btn_clean.setToolTip(tr("clean_format", "Clean format"))
         self.btn_clean.clicked.connect(lambda: clean_text_format(self.editor, lambda: None))
@@ -273,7 +277,9 @@ class KanbanCardDialog(QDialog):
 
         # Footer actions
         footer = QHBoxLayout()
-        self.btn_delete = QPushButton(tr("delete_list", "🗑️ Delete Task"))
+        self.btn_delete = QPushButton(tr("delete_list", "Delete Task"))
+        self.btn_delete.setIcon(get_fa_icon("trash", color="#ef4444", size=14))
+        self.btn_delete.setIconSize(QSize(14, 14))
         self.btn_delete.setStyleSheet("color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); padding: 6px 14px; border-radius: 6px;")
         self.btn_delete.clicked.connect(self.delete_card)
         footer.addWidget(self.btn_delete)
@@ -284,7 +290,9 @@ class KanbanCardDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         footer.addWidget(self.btn_cancel)
 
-        self.btn_save = QPushButton(tr("btn_save", "💾 Save"))
+        self.btn_save = QPushButton(tr("btn_save", "Save"))
+        self.btn_save.setIcon(get_fa_icon("floppy-disk", color="#ffffff", size=14))
+        self.btn_save.setIconSize(QSize(14, 14))
         self.btn_save.setStyleSheet("background-color: #3b82f6; color: white; font-weight: bold; padding: 6px 18px; border-radius: 6px;")
         self.btn_save.clicked.connect(self.save_card)
         footer.addWidget(self.btn_save)
@@ -368,7 +376,9 @@ class KanbanColumnWidget(QFrame):
         header.addStretch()
 
         # Add card to this column button
-        self.add_btn = QPushButton("➕")
+        self.add_btn = QPushButton()
+        self.add_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.add_btn.setIconSize(QSize(14, 14))
         self.add_btn.setFixedSize(26, 26)
         self.add_btn.setCursor(Qt.PointingHandCursor)
         self.add_btn.setToolTip(f"Add task to {self.column_name}")

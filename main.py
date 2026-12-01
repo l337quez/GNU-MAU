@@ -45,7 +45,8 @@ from project_diagram_tab import ProjectDiagramTab
 from tools import CurlWrapperTab
 from utils import (get_resource_path, clean_text_format, is_windows,
                    get_storage_dir, get_mongita_dir, get_config_path,
-                   load_config, save_config, get_theme_stylesheet, get_data_dir, get_fa_icon)
+                   load_config, save_config, get_theme_stylesheet, get_data_dir, get_fa_icon,
+                   is_dark_theme)
 from i18n import tr, set_language
 
 
@@ -355,6 +356,8 @@ class MainWindow(QMainWindow):
 
         # Tools Button
         self.tools_button = QPushButton(tr("tools_btn"))
+        self.tools_button.setIcon(get_fa_icon("rocket", color="#ffffff", size=16))
+        self.tools_button.setIconSize(QSize(16, 16))
         self.tools_button.setFixedHeight(35)
         self.tools_button.setCursor(Qt.PointingHandCursor)
         self.tools_button.setStyleSheet("""
@@ -374,18 +377,12 @@ class MainWindow(QMainWindow):
         self.tools_button.hide()
         
         self.create_project_button = QPushButton(tr("create_project"))
+        self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
+        self.create_project_button.setIconSize(QSize(16, 16))
         self.create_project_button.setFixedHeight(35)
         self.create_project_button.setCursor(Qt.PointingHandCursor)
         self.create_project_button.setToolTip(tr("create_project"))
-        self.create_project_button.setStyleSheet("""
-            QPushButton {
-                color: white;
-                border-radius: 5px;
-                font-weight: bold;
-                font-size: 14px;
-                margin-bottom: 4px;
-            }
-        """)
+        self.create_project_button.setStyleSheet(self._create_btn_text_qss())
         self.create_project_button.clicked.connect(self.show_create_project_form)
         self.sidebar_layout.addWidget(self.create_project_button)
 
@@ -401,7 +398,7 @@ class MainWindow(QMainWindow):
         self.settings_btn.setFixedSize(48, 48)
         self.settings_btn.setCursor(Qt.PointingHandCursor)
         self.settings_btn.setToolTip(tr("settings_tooltip"))
-        self.settings_btn.setIcon(get_fa_icon("gear", color="#ffffff", size=22))
+        self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=22))
         self.settings_btn.setIconSize(QSize(22, 22))
         self.settings_btn.setStyleSheet("""
             QPushButton {
@@ -425,7 +422,7 @@ class MainWindow(QMainWindow):
         self.about_btn.setFixedSize(48, 48)
         self.about_btn.setCursor(Qt.PointingHandCursor)
         self.about_btn.setToolTip(tr("about_tooltip"))
-        self.about_btn.setIcon(get_fa_icon("circle-info", color="#ffffff", size=22))
+        self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=22))
         self.about_btn.setIconSize(QSize(22, 22))
         self.about_btn.setStyleSheet("""
             QPushButton {
@@ -574,13 +571,13 @@ class MainWindow(QMainWindow):
             """
 
             self.settings_btn.setText("")
-            self.settings_btn.setIcon(get_fa_icon("gear", color="#ffffff", size=20))
+            self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=20))
             self.settings_btn.setIconSize(QSize(20, 20))
             self.settings_btn.setFixedSize(button_size, button_size)
             self.settings_btn.setStyleSheet(compact_icon_style)
 
             self.about_btn.setText("")
-            self.about_btn.setIcon(get_fa_icon("circle-info", color="#ffffff", size=20))
+            self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=20))
             self.about_btn.setIconSize(QSize(20, 20))
             self.about_btn.setFixedSize(button_size, button_size)
             self.about_btn.setStyleSheet(compact_icon_style)
@@ -671,25 +668,18 @@ class MainWindow(QMainWindow):
             self.sidebar_toggle_button.setToolTip(tr("collapse_sidebar"))
 
             # Botón crear proyecto expandido (texto y ancho completo)
-            self.create_project_button.setIcon(QIcon())
+            self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
+            self.create_project_button.setIconSize(QSize(16, 16))
             self.create_project_button.setText(tr("create_project"))
             self.create_project_button.setMinimumWidth(0)
             self.create_project_button.setMaximumWidth(16777215)
             self.create_project_button.setFixedHeight(35)
             self.sidebar_layout.setAlignment(self.create_project_button, Qt.Alignment())
-            self.create_project_button.setStyleSheet("""
-                QPushButton {
-                    color: white;
-                    border-radius: 5px;
-                    font-weight: bold;
-                    font-size: 14px;
-                    margin-bottom: 4px;
-                }
-            """)
+            self.create_project_button.setStyleSheet(self._create_btn_text_qss())
 
             # Footer horizontal con iconos vectoriales blancos
             self.settings_btn.setText("")
-            self.settings_btn.setIcon(get_fa_icon("gear", color="#ffffff", size=22))
+            self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=22))
             self.settings_btn.setIconSize(QSize(22, 22))
             self.settings_btn.setFixedSize(48, 48)
             self.settings_btn.setStyleSheet("""
@@ -710,7 +700,7 @@ class MainWindow(QMainWindow):
             """)
 
             self.about_btn.setText("")
-            self.about_btn.setIcon(get_fa_icon("circle-info", color="#ffffff", size=22))
+            self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=22))
             self.about_btn.setIconSize(QSize(22, 22))
             self.about_btn.setFixedSize(48, 48)
             self.about_btn.setStyleSheet("""
@@ -850,13 +840,13 @@ class MainWindow(QMainWindow):
         """
 
         self.settings_btn.setText("")
-        self.settings_btn.setIcon(get_fa_icon("gear", color="#ffffff", size=icon_size))
+        self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=icon_size))
         self.settings_btn.setIconSize(QSize(icon_size, icon_size))
         self.settings_btn.setFixedSize(SQUARE_SIZE, SQUARE_SIZE)
         self.settings_btn.setStyleSheet(compact_icon_style)
 
         self.about_btn.setText("")
-        self.about_btn.setIcon(get_fa_icon("circle-info", color="#ffffff", size=icon_size))
+        self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=icon_size))
         self.about_btn.setIconSize(QSize(icon_size, icon_size))
         self.about_btn.setFixedSize(SQUARE_SIZE, SQUARE_SIZE)
         self.about_btn.setStyleSheet(compact_icon_style)
@@ -958,7 +948,23 @@ class MainWindow(QMainWindow):
         if stylesheet is None:
             return False
         self.setStyleSheet(stylesheet)
+        self._dark_theme = is_dark_theme(theme_name)
+        # Re-pintar iconos/colores del sidebar según el tema (blanco en oscuro, gris en claro)
+        if hasattr(self, "settings_btn") and hasattr(self, "dock_widget"):
+            self._apply_sidebar_orientation()
         return True
+
+    def _icon_fg(self):
+        """Color de los iconos del sidebar: blanco en temas oscuros, gris oscuro en claros."""
+        return "#ffffff" if getattr(self, "_dark_theme", True) else "#2c3e50"
+
+    def _create_btn_text_qss(self):
+        """Estilo del botón 'Crear proyecto' expandido con color de texto según el tema."""
+        return (
+            "QPushButton {"
+            f" color: {self._icon_fg()};"
+            " border-radius: 5px; font-weight: bold; font-size: 14px; margin-bottom: 4px; }"
+        )
 
     def create_collections(self):
         if 'projects' not in self.db.list_collection_names():
@@ -1003,10 +1009,14 @@ class MainWindow(QMainWindow):
         self.sidebar_title_label.setText(tr("projects_dock"))
         if not getattr(self, "is_sidebar_collapsed", False):
             self.create_project_button.setText(tr("create_project"))
+            self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
+            self.create_project_button.setIconSize(QSize(16, 16))
             self.sidebar_toggle_button.setToolTip(tr("collapse_sidebar"))
         else:
             self.sidebar_toggle_button.setToolTip(tr("expand_sidebar"))
         self.tools_button.setText(tr("tools_btn"))
+        self.tools_button.setIcon(get_fa_icon("rocket", color="#ffffff", size=16))
+        self.tools_button.setIconSize(QSize(16, 16))
         self.settings_btn.setToolTip(tr("settings_tooltip"))
         self.about_btn.setToolTip(tr("about_tooltip"))
 
@@ -1240,7 +1250,9 @@ class MainWindow(QMainWindow):
         if self.stacked_widget.currentIndex() == 0:
             # Switch to tools
             self.stacked_widget.setCurrentIndex(1)
-            self.tools_button.setText("⬅ Regresar")
+            self.tools_button.setText(tr("back_to_projects"))
+            self.tools_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=16))
+            self.tools_button.setIconSize(QSize(16, 16))
             self.tools_button.setStyleSheet("""
                 QPushButton {
                     background-color: #3498db;
@@ -1257,7 +1269,9 @@ class MainWindow(QMainWindow):
         else:
             # Switch to projects
             self.stacked_widget.setCurrentIndex(0)
-            self.tools_button.setText("🚀 Tools")
+            self.tools_button.setText(tr("tools_btn"))
+            self.tools_button.setIcon(get_fa_icon("rocket", color="#ffffff", size=16))
+            self.tools_button.setIconSize(QSize(16, 16))
             self.tools_button.setStyleSheet("""
                 QPushButton {
                     background-color: #34495e;

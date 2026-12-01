@@ -1,8 +1,9 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QHBoxLayout, QFrame, QPushButton)
 from PySide6.QtGui import QPixmap
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 import os
-from utils import get_resource_path
+from utils import get_fa_icon, get_resource_path
+from i18n import tr
 
 class AboutTab(QWidget):
     def __init__(self, main_window):
@@ -16,7 +17,9 @@ class AboutTab(QWidget):
 
         # Barra superior con botón Volver
         top_bar = QHBoxLayout()
-        self.back_button = QPushButton("⬅ Back to Projects")
+        self.back_button = QPushButton(tr("back_to_projects"))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIconSize(QSize(14, 14))
         self.back_button.setCursor(Qt.PointingHandCursor)
         self.back_button.setStyleSheet("""
             QPushButton {
@@ -112,3 +115,8 @@ class AboutTab(QWidget):
         main_layout.addStretch()
 
         self.setLayout(main_layout)
+
+    def retranslate_ui(self):
+        self.back_button.setText(tr("back_to_projects"))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIconSize(QSize(14, 14))

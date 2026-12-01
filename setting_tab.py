@@ -149,6 +149,8 @@ class SettingTab(QWidget):
         # Barra superior con botón volver a proyectos
         top_nav_layout = QHBoxLayout()
         self.back_button = QPushButton(tr("back_to_projects"))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIconSize(QSize(14, 14))
         self.back_button.setCursor(Qt.PointingHandCursor)
         self.back_button.setStyleSheet("""
             QPushButton {
@@ -384,6 +386,8 @@ class SettingTab(QWidget):
 
     def retranslate_ui(self):
         self.back_button.setText(tr("back_to_projects"))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIconSize(QSize(14, 14))
         self.title_label.setText(tr("settings_title"))
         self.theme_label.setText(tr("theme_label"))
         self.lang_label.setText(tr("language_label"))

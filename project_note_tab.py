@@ -6,7 +6,8 @@ from PySide6.QtGui import (QFont, QTextCursor, Qt, QTextCharFormat)
 from PySide6.QtCore import (Qt, Slot, QSize)
 
 import os, markdown2
-from utils import get_resource_path, clean_text_format, format_project_header
+from utils import get_resource_path, clean_text_format, format_project_header, get_fa_icon
+from i18n import tr
 from emoji_picker import EmojiPicker
 from todo_text_editor import TodoTextEditor
 
@@ -115,9 +116,15 @@ class ProjectNoteTab(QWidget):
         self.explorer_layout = QVBoxLayout(self.explorer_group)
         self.top_bar = QHBoxLayout()
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 Search note...")
+        self.search_input.setPlaceholderText(tr("search_note", "Search note..."))
         self.search_input.setFixedHeight(28)
-        self.new_note_btn = QPushButton("📄 New note")
+        self.search_input.addAction(
+            get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
+            QLineEdit.LeadingPosition,
+        )
+        self.new_note_btn = QPushButton(tr("new_note", "New note"))
+        self.new_note_btn.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
+        self.new_note_btn.setIconSize(QSize(14, 14))
         self.new_note_btn.setFixedHeight(28)
         self.top_bar.addWidget(self.search_input)
         self.top_bar.addWidget(self.new_note_btn)
@@ -158,10 +165,14 @@ class ProjectNoteTab(QWidget):
         self.editor_layout = QVBoxLayout(self.editor_group)
 
         self.toolbar = QHBoxLayout()
-        self.save_btn = QPushButton("💾 Save")
+        self.save_btn = QPushButton(tr("btn_save", "Save"))
+        self.save_btn.setIcon(get_fa_icon("floppy-disk", color="#9cdcfe", size=14))
+        self.save_btn.setIconSize(QSize(14, 14))
         self.save_btn.clicked.connect(self.save_current_note)
         
-        self.mode_btn = QPushButton("✏️")
+        self.mode_btn = QPushButton()
+        self.mode_btn.setIcon(get_fa_icon("pen", color="#9cdcfe", size=14))
+        self.mode_btn.setIconSize(QSize(14, 14))
         self.mode_btn.setToolTip("Edit")
         self.mode_btn.setFixedWidth(35)
         self.mode_btn.setCheckable(True)
@@ -174,7 +185,9 @@ class ProjectNoteTab(QWidget):
         
         self.emoji_btn = QPushButton("😊")
         self.emoji_btn.setToolTip("Insert Emoji")
-        self.clean_button = QPushButton("🧹")
+        self.clean_button = QPushButton()
+        self.clean_button.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.clean_button.setIconSize(QSize(14, 14))
         self.clean_button.setToolTip("Clean Format")
         self.bold_btn = QPushButton("B")
         self.bold_btn.setToolTip("Bold")
@@ -184,9 +197,13 @@ class ProjectNoteTab(QWidget):
         self.header_btn.setToolTip("Header")
         self.list_btn = QPushButton("List")    
         self.list_btn.setToolTip("Bullet List") 
-        self.link_btn = QPushButton("🔗")
+        self.link_btn = QPushButton()
+        self.link_btn.setIcon(get_fa_icon("link", color="#9cdcfe", size=14))
+        self.link_btn.setIconSize(QSize(14, 14))
         self.link_btn.setToolTip("Insert Link")      
-        self.quote_btn = QPushButton("❞")
+        self.quote_btn = QPushButton()
+        self.quote_btn.setIcon(get_fa_icon("quote-left", color="#9cdcfe", size=14))
+        self.quote_btn.setIconSize(QSize(14, 14))
         self.quote_btn.setToolTip("Blockquote")
         self.code_btn = QPushButton("<>")
         self.code_btn.setToolTip("Code Block")
@@ -276,6 +293,19 @@ class ProjectNoteTab(QWidget):
     def retranslate_ui(self):
         if getattr(self, "current_project_name", ""):
             self.project_header_label.setText(format_project_header(self.current_project_name))
+        self.search_input.setPlaceholderText(tr("search_note", "Search note..."))
+        self.new_note_btn.setText(tr("new_note", "New note"))
+        self.new_note_btn.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
+        self.new_note_btn.setIconSize(QSize(14, 14))
+        self.save_btn.setText(tr("btn_save", "Save"))
+        self.save_btn.setIcon(get_fa_icon("floppy-disk", color="#9cdcfe", size=14))
+        self.save_btn.setIconSize(QSize(14, 14))
+        self.clean_button.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.clean_button.setIconSize(QSize(14, 14))
+        self.link_btn.setIcon(get_fa_icon("link", color="#9cdcfe", size=14))
+        self.link_btn.setIconSize(QSize(14, 14))
+        self.quote_btn.setIcon(get_fa_icon("quote-left", color="#9cdcfe", size=14))
+        self.quote_btn.setIconSize(QSize(14, 14))
 
     def set_project_id(self, project_id):
         self.project_id = str(project_id)
@@ -298,7 +328,8 @@ class ProjectNoteTab(QWidget):
         if os.path.exists(self.notes_dir):
             files = [f for f in os.listdir(self.notes_dir) if f.endswith(('.md', '.txt'))]
             for f in files:
-                item = QListWidgetItem(f"📄 {f}")
+                item = QListWidgetItem(f)
+                item.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
                 item.setData(Qt.UserRole, os.path.join(self.notes_dir, f))
                 item.setFlags(item.flags() | Qt.ItemIsEditable)
                 item.setSizeHint(QSize(0, 30))
@@ -318,7 +349,8 @@ class ProjectNoteTab(QWidget):
             return
 
         if checked:
-            self.mode_btn.setText("✏️")
+            self.mode_btn.setIcon(get_fa_icon("pen", color="#9cdcfe", size=14))
+            self.mode_btn.setIconSize(QSize(14, 14))
             self.mode_btn.setToolTip("Edit")
             self.mode_btn.setFixedWidth(35)
         
@@ -327,7 +359,8 @@ class ProjectNoteTab(QWidget):
             for btn in self.format_btns:
                 btn.setEnabled(False)
         else:
-            self.mode_btn.setText("👁️")
+            self.mode_btn.setIcon(get_fa_icon("eye", color="#9cdcfe", size=14))
+            self.mode_btn.setIconSize(QSize(14, 14))
             self.mode_btn.setToolTip("Preview")
             self.mode_btn.setFixedWidth(35)
             self.stack.setCurrentIndex(0)
@@ -496,7 +529,7 @@ class ProjectNoteTab(QWidget):
             return
         
         self.note_to_delete_path = current_item.data(Qt.UserRole)
-        note_name = current_item.text().replace("📄 ", "")
+        note_name = current_item.text()
         
         # Show inline confirmation
         self.delete_confirm_label.setText(f"Are you sure you want to delete '{note_name}'?")
@@ -538,12 +571,6 @@ class ProjectNoteTab(QWidget):
             return
 
         new_name = item.text()
-        if new_name.startswith("📄 "):
-            new_name = new_name[2:]
-        else:
-            self.notes_list_widget.blockSignals(True)
-            item.setText(f"📄 {new_name}")
-            self.notes_list_widget.blockSignals(False)
             
         old_dir = os.path.dirname(old_path)
         new_path = os.path.join(old_dir, new_name)
@@ -556,6 +583,6 @@ class ProjectNoteTab(QWidget):
                     self.current_note_file = new_path
             except Exception as e:
                 self.notes_list_widget.blockSignals(True)
-                item.setText(f"📄 {os.path.basename(old_path)}")
+                item.setText(os.path.basename(old_path))
                 self.notes_list_widget.blockSignals(False)
                 QMessageBox.critical(self, "Error", f"Could not rename note: {e}")

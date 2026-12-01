@@ -1,3 +1,4 @@
+import re
 import sys, os, subprocess, webbrowser
 import html
 import json
@@ -96,6 +97,11 @@ def get_fa_icon(name, color="#888888", size=20):
     """
     from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
     from PySide6.QtSvg import QSvgRenderer
+
+    # El azul pálido de acento casi no se ve sobre fondos claros: usar un azul medio
+    # con contraste suficiente tanto en temas oscuros como claros.
+    if str(color).lower() == "#9cdcfe":
+        color = "#3b82f6"
 
     relative_svg = os.path.join("fontawesome-free-6.5.2-desktop", "svgs", "solid", f"{name}.svg")
     svg_path = get_resource_path(relative_svg)
@@ -272,6 +278,27 @@ def save_config(updates):
     except Exception as e:
         print(f"Error saving config to {path}: {e}")
     return current
+
+
+def is_dark_theme(theme_name):
+    """
+    True when the theme has a dark background. The native 'light_theme'
+    (no stylesheet) is always light; for QSS themes the first background
+    color of the file (the QWidget rule) decides.
+    """
+    canonical = normalize_theme(theme_name)
+    if canonical == "light_theme":
+        return False
+    qss_path = get_resource_path(os.path.join("themes", f"{canonical}.qss"))
+    try:
+        with open(qss_path, "r", encoding="utf-8") as f:
+            match = re.search(r"background-color:\s*#([0-9a-fA-F]{6})", f.read())
+    except OSError:
+        return False
+    if not match:
+        return False
+    r, g, b = (int(match.group(1)[i:i + 2], 16) for i in (0, 2, 4))
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 128
 
 
 def get_theme_stylesheet(theme_name):

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit,
                                QCompleter, QAbstractItemView, QStackedWidget,
                                QGridLayout, QGroupBox, QCheckBox, QSpinBox,
                                QFileDialog)
-from PySide6.QtCore import Qt, Slot, QStringListModel
+from PySide6.QtCore import Qt, Slot, QStringListModel, QSize
 from PySide6.QtGui import QFont, QColor
 import subprocess
 import os
@@ -17,7 +17,7 @@ import ipaddress
 import base64
 import shlex
 from urllib.parse import urlparse
-from utils import is_windows
+from utils import get_fa_icon, is_windows
 
 COMMON_HEADERS = [
     "Accept", "Accept-Charset", "Accept-Encoding", "Accept-Language", "Accept-Ranges",
@@ -835,7 +835,9 @@ class SignatureToolsWidget(QWidget):
         self.gen_result.setPlaceholderText("Hash will appear here...")
         self.gen_result.setReadOnly(True)
         self.gen_result.setFont(QFont("Consolas", 10))
-        self.gen_copy_btn = QPushButton("📋 Copy")
+        self.gen_copy_btn = QPushButton("Copy")
+        self.gen_copy_btn.setIcon(get_fa_icon("copy", color="#9cdcfe", size=14))
+        self.gen_copy_btn.setIconSize(QSize(14, 14))
         self.gen_copy_btn.setFixedWidth(80)
         self.gen_copy_btn.clicked.connect(self.copy_gen_hash)
         gen_result_row.addWidget(self.gen_result)
@@ -856,7 +858,9 @@ class SignatureToolsWidget(QWidget):
         self.ver_hash_input = QLineEdit()
         self.ver_hash_input.setPlaceholderText("Paste the expected SHA-256 hash here...")
         self.ver_hash_input.setFont(QFont("Consolas", 10))
-        self.ver_paste_btn = QPushButton("📋 Paste")
+        self.ver_paste_btn = QPushButton("Paste")
+        self.ver_paste_btn.setIcon(get_fa_icon("paste", color="#9cdcfe", size=14))
+        self.ver_paste_btn.setIconSize(QSize(14, 14))
         self.ver_paste_btn.setFixedWidth(80)
         self.ver_paste_btn.clicked.connect(self.paste_ver_hash)
         ver_hash_row.addWidget(self.ver_hash_input)

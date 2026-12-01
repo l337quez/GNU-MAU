@@ -27,6 +27,10 @@ class ProjectInfoTab(QWidget):
         buttons_layout = QHBoxLayout()
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText(tr("search_by_key"))
+        self.search_input.addAction(
+            get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
+            QLineEdit.LeadingPosition,
+        )
         self.search_input.returnPressed.connect(self.search_info)
         buttons_layout.addWidget(self.search_input)
 
@@ -70,8 +74,11 @@ class ProjectInfoTab(QWidget):
         self.info_value_input.setPlaceholderText("value")
         
         self.action_selector = QComboBox()
-        self.action_selector.addItems(["\U0001f6ab None", "\U0001f4bb Terminal", "\U0001f310 Browser"])
-        self.action_selector.setFixedWidth(110)
+        self.action_selector.setIconSize(QSize(14, 14))
+        self.action_selector.addItem(get_fa_icon("ban", color="#9cdcfe", size=14), tr("action_none"))
+        self.action_selector.addItem(get_fa_icon("terminal", color="#9cdcfe", size=14), tr("action_terminal"))
+        self.action_selector.addItem(get_fa_icon("globe", color="#9cdcfe", size=14), tr("action_browser"))
+        self.action_selector.setMinimumWidth(155)
 
         self.add_info_button = QPushButton("Add")
         self.add_info_button.clicked.connect(self.add_project_info)
@@ -116,6 +123,15 @@ class ProjectInfoTab(QWidget):
         self.update_sort_indicator(
             header.sortIndicatorSection(), header.sortIndicatorOrder()
         )
+
+        current_idx = self.action_selector.currentIndex()
+        self.action_selector.blockSignals(True)
+        self.action_selector.clear()
+        self.action_selector.addItem(get_fa_icon("ban", color="#9cdcfe", size=14), tr("action_none"))
+        self.action_selector.addItem(get_fa_icon("terminal", color="#9cdcfe", size=14), tr("action_terminal"))
+        self.action_selector.addItem(get_fa_icon("globe", color="#9cdcfe", size=14), tr("action_browser"))
+        self.action_selector.setCurrentIndex(max(0, min(current_idx, 2)))
+        self.action_selector.blockSignals(False)
 
         for row in range(self.additional_info_table.rowCount()):
             value_item = self.additional_info_table.item(row, 1)
@@ -240,7 +256,7 @@ class ProjectInfoTab(QWidget):
             web_btn = QPushButton()
             web_btn.setIcon(QIcon(get_resource_path("assets/icons/browser.png")))
             if not os.path.exists(get_resource_path("assets/icons/browser.png")):
-                web_btn.setText("🌐")
+                web_btn.setIcon(get_fa_icon("globe", color="#9cdcfe", size=14))
             web_btn.setMaximumSize(24, 24)
             web_btn.setToolTip("Open Browser")
             web_btn.clicked.connect(lambda v=value: open_browser(v))
