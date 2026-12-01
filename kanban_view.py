@@ -522,26 +522,6 @@ class KanbanBoardWidget(QWidget):
             self.column_widgets[col_name] = col_widget
             self.board_layout.addWidget(col_widget)
 
-        # Add Column button at the end of the columns
-        self.add_col_btn = QPushButton(tr("add_column", "➕ Add Column"))
-        self.add_col_btn.setFixedSize(140, 42)
-        self.add_col_btn.setCursor(Qt.PointingHandCursor)
-        self.add_col_btn.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(128, 128, 128, 0.08);
-                border: 1px dashed rgba(128, 128, 128, 0.35);
-                border-radius: 8px;
-                font-weight: 600;
-                font-size: 13px;
-                padding: 10px 16px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.20);
-            }
-        """)
-        self.add_col_btn.clicked.connect(self.prompt_add_column)
-        self.board_layout.addWidget(self.add_col_btn, alignment=Qt.AlignTop)
-
         self.populate_cards()
 
     def populate_cards(self):

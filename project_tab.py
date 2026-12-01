@@ -151,16 +151,7 @@ class ProjectTab(QWidget):
 
         layout.addLayout(self.toolbar_layout)
 
-        # ── Table ────────────────────────────────────────────────────────────
-        self.additional_info_table = QTableWidget(0, 3)
-        self.additional_info_table.setHorizontalHeaderLabels([tr("table_key"), tr("table_value"), tr("table_actions")])
-        self.additional_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.additional_info_table.setAlternatingRowColors(True)
-        self.additional_info_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.additional_info_table.verticalHeader().setVisible(False)
-        layout.addWidget(self.additional_info_table)
-
-        # ── Save button (bottom) ──────────────────────────────────────────────
+        # ── Save button (above the list) ─────────────────────────────────────
         self.save_all_button = QPushButton(tr("btn_save"))
         self.save_all_button.setStyleSheet("""
             QPushButton {
@@ -175,6 +166,16 @@ class ProjectTab(QWidget):
         """)
         self.save_all_button.clicked.connect(self.save_project_and_info)
         layout.addWidget(self.save_all_button)
+
+        # ── Table ────────────────────────────────────────────────────────────
+        self.additional_info_table = QTableWidget(0, 3)
+        self.additional_info_table.setHorizontalHeaderLabels([tr("table_key"), tr("table_value"), tr("table_actions")])
+        self.additional_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.additional_info_table.setAlternatingRowColors(True)
+        self.additional_info_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.additional_info_table.verticalHeader().setVisible(False)
+        layout.addWidget(self.additional_info_table)
+
 
         self.setLayout(layout)
 
