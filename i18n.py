@@ -54,6 +54,13 @@ TRANSLATIONS = {
         "copied_key_success": "✓ Copied '{key}' to clipboard!",
         "search_by_key": "Search by key...",
         "all_categories": "All categories",
+        "select_all": "Select all",
+        "delete_selected": "Delete selected",
+        "delete_selected_count": "Delete selected ({count})",
+        "confirm_delete_record": "Are you sure you want to delete '{key}'?",
+        "confirm_delete_selected_records": "Are you sure you want to delete {count} selected records?",
+        "record_deleted_key": "Key '{key}' deleted.",
+        "records_deleted_count": "{count} records deleted.",
         
         # Todo Tab
         "view_list": "List View",
@@ -155,6 +162,13 @@ TRANSLATIONS = {
         "copied_key_success": "✓ ¡'{key}' copiado al portapapeles!",
         "search_by_key": "Buscar por clave...",
         "all_categories": "Todas las categorías",
+        "select_all": "Seleccionar todo",
+        "delete_selected": "Eliminar seleccionados",
+        "delete_selected_count": "Eliminar seleccionados ({count})",
+        "confirm_delete_record": "¿Estás seguro de eliminar '{key}'?",
+        "confirm_delete_selected_records": "¿Estás seguro de eliminar {count} registros seleccionados?",
+        "record_deleted_key": "Clave '{key}' eliminada.",
+        "records_deleted_count": "{count} registros eliminados.",
         
         # Todo Tab
         "view_list": "Vista Lista",
