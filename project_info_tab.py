@@ -1,12 +1,67 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit, QHBoxLayout, QPushButton, QScrollArea, 
                                QCompleter, QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QApplication, QFileDialog, QAbstractItemView, QCheckBox, QComboBox)
-from PySide6.QtCore import Slot, Qt, QSize
-from PySide6.QtGui import QIcon, QClipboard
+from PySide6.QtCore import Slot, Qt, QSize, QRectF
+from PySide6.QtGui import QIcon, QClipboard, QPainter, QPainterPath, QPen, QColor, QPalette
 import json, sys, os
 from bson.objectid import ObjectId
 from utils import (SECRET_MASK, format_project_header, get_fa_icon, get_resource_path,
                    make_relative_path, open_system_terminal, open_browser, is_windows)
 from i18n import tr
+
+
+class _VisibleCheckBox(QCheckBox):
+    """QCheckBox con indicador de alto contraste uniforme en temas claros y oscuros."""
+
+    BOX_SIZE = 16
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        text = self.text()
+        if not text:
+            return QSize(self.BOX_SIZE + 4, self.BOX_SIZE + 4)
+        return QSize(self.BOX_SIZE + 8 + fm.horizontalAdvance(text) + 4, max(self.BOX_SIZE + 4, fm.height() + 4))
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        box = float(self.BOX_SIZE)
+        text = self.text()
+        x = 2.0 if text else max(0.0, (self.width() - box) / 2.0)
+        y = max(0.0, (self.height() - box) / 2.0)
+        rect = QRectF(x, y, box, box)
+
+        accent = QColor("#3b82f6")
+        if self.isChecked():
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(accent)
+            painter.drawRoundedRect(rect, 3.5, 3.5)
+
+            check_pen = QPen(QColor("#ffffff"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(check_pen)
+            path = QPainterPath()
+            path.moveTo(x + 3.5, y + 8.3)
+            path.lineTo(x + 6.7, y + 11.5)
+            path.lineTo(x + 12.5, y + 4.7)
+            painter.drawPath(path)
+        else:
+            border_color = accent if self.underMouse() else QColor("#7a828e")
+            painter.setPen(QPen(border_color, 1.5))
+            painter.setBrush(QColor(128, 128, 128, 22))
+            painter.drawRoundedRect(rect, 3.5, 3.5)
+
+        if text:
+            painter.setPen(self.palette().color(QPalette.WindowText))
+            text_x = int(x + box + 7)
+            painter.drawText(
+                text_x, 0, max(0, self.width() - text_x), self.height(),
+                Qt.AlignVCenter | Qt.AlignLeft, text,
+            )
+
+        painter.end()
 
 class ProjectInfoTab(QWidget):
     def __init__(self, main_window):
@@ -42,23 +97,23 @@ class ProjectInfoTab(QWidget):
 
         self.info_layout.addLayout(buttons_layout)
 
-        selection_layout = QHBoxLayout()
+        self.selection_bar = QWidget()
+        self.selection_bar.setVisible(False)
+        selection_layout = QHBoxLayout(self.selection_bar)
         selection_layout.setContentsMargins(0, 2, 0, 2)
         selection_layout.setSpacing(8)
 
-        self.select_all_checkbox = QCheckBox(tr("select_all"))
+        self.select_all_checkbox = _VisibleCheckBox(tr("select_all"))
         self.select_all_checkbox.setCursor(Qt.PointingHandCursor)
-        self.select_all_checkbox.setEnabled(False)
         self.select_all_checkbox.clicked.connect(self._on_select_all_clicked)
         selection_layout.addWidget(self.select_all_checkbox)
 
         selection_layout.addStretch()
 
         self.delete_selected_btn = QPushButton(tr("delete_selected"))
-        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#888888", size=13))
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
         self.delete_selected_btn.setIconSize(QSize(13, 13))
         self.delete_selected_btn.setCursor(Qt.PointingHandCursor)
-        self.delete_selected_btn.setEnabled(False)
         self.delete_selected_btn.setStyleSheet("""
             QPushButton {
                 padding: 4px 10px;
@@ -68,18 +123,14 @@ class ProjectInfoTab(QWidget):
                 background: transparent;
                 font-weight: 600;
             }
-            QPushButton:hover:enabled {
+            QPushButton:hover {
                 background-color: rgba(231, 76, 60, 0.14);
-            }
-            QPushButton:disabled {
-                border: 1px solid rgba(128, 128, 128, 0.35);
-                color: rgba(128, 128, 128, 0.7);
             }
         """)
         self.delete_selected_btn.clicked.connect(self.on_delete_selected_clicked)
         selection_layout.addWidget(self.delete_selected_btn)
 
-        self.info_layout.addLayout(selection_layout)
+        self.info_layout.addWidget(self.selection_bar)
 
         self.confirmation_widget = QWidget()
         self.confirmation_widget.setVisible(False)
@@ -250,7 +301,7 @@ class ProjectInfoTab(QWidget):
         cb_layout = QHBoxLayout(container)
         cb_layout.setContentsMargins(0, 0, 0, 0)
         cb_layout.setAlignment(Qt.AlignCenter)
-        checkbox = QCheckBox()
+        checkbox = _VisibleCheckBox()
         checkbox.setCursor(Qt.PointingHandCursor)
         checkbox.toggled.connect(self._on_row_checkbox_toggled)
         cb_layout.addWidget(checkbox)
@@ -283,15 +334,17 @@ class ProjectInfoTab(QWidget):
             if cb is not None and cb.isChecked():
                 checked_count += 1
 
+        has_selection = checked_count > 0
+        self.selection_bar.setVisible(has_selection)
+
         self.select_all_checkbox.blockSignals(True)
-        self.select_all_checkbox.setEnabled(visible_count > 0)
+        self.select_all_checkbox.setEnabled(has_selection)
         self.select_all_checkbox.setChecked(visible_count > 0 and checked_count == visible_count)
         self.select_all_checkbox.blockSignals(False)
 
-        has_selection = checked_count > 0
         self.delete_selected_btn.setEnabled(has_selection)
         self.delete_selected_btn.setIcon(
-            get_fa_icon("trash", color="#e74c3c" if has_selection else "#888888", size=13)
+            get_fa_icon("trash", color="#e74c3c", size=13)
         )
         self.delete_selected_btn.setText(
             tr("delete_selected_count").format(count=checked_count)
