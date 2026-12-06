@@ -1,8 +1,8 @@
 # Pyside imports
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QListWidget, QListWidgetItem, QLineEdit, QAbstractItemView, QMessageBox,
-    QApplication, QLabel, QSplitter, QStackedWidget
+    QListWidget, QListWidgetItem, QLineEdit, QAbstractItemView,
+    QApplication, QLabel, QSplitter, QStackedWidget, QSizePolicy
 )
 from PySide6.QtCore import QTimer, Qt, QSize
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QFont
@@ -11,7 +11,7 @@ from bson.objectid import ObjectId
 # MAU imports
 from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
-from utils import clean_text_format, format_project_header, get_fa_icon
+from utils import VisibleCheckBox, clean_text_format, format_project_header, get_fa_icon
 from i18n import tr
 from kanban_view import KanbanBoardWidget
 
@@ -24,6 +24,10 @@ class ProjectTodoTab(QWidget):
         self.current_project_name = ""
         self.current_todo_id = None
         self.current_todo_item = None  # Rastreo explícito del item seleccionado
+        self._todos_to_delete = []
+        self._confirm_mode = None
+        self._confirm_title_text = ""
+        self._confirm_count = 0
 
         self.init_ui()
         self.load_todos()
@@ -43,26 +47,29 @@ class ProjectTodoTab(QWidget):
         # Confirmation Widget (Inline - Top Level)
         self.confirmation_widget = QWidget()
         self.confirmation_widget.setVisible(False)
-        self.confirm_layout = QVBoxLayout(self.confirmation_widget)
-        self.confirm_layout.setContentsMargins(0, 0, 0, 10)
-        self.confirm_layout.setSpacing(5)
+        self.confirm_layout = QHBoxLayout(self.confirmation_widget)
+        self.confirm_layout.setContentsMargins(0, 5, 0, 5)
+        self.confirm_layout.setSpacing(8)
 
-        self.confirm_label = QLabel(tr("delete_todo_confirm"))
-        self.confirm_label.setStyleSheet("color: #ff4d4d; font-weight: bold; font-size: 14px;")
+        self.confirm_label = QLabel("")
+        self.confirm_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
         self.confirm_layout.addWidget(self.confirm_label)
 
-        self.confirm_btns_layout = QHBoxLayout()
         self.confirm_yes_btn = QPushButton(tr("btn_yes_delete"))
-        self.confirm_yes_btn.setStyleSheet("background-color: #ff4d4d; color: white; padding: 5px 15px;")
+        self.confirm_yes_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_yes_btn.setStyleSheet(
+            "background-color: #e74c3c; color: white; padding: 5px 12px; border: none; border-radius: 4px; font-weight: bold;"
+        )
         self.confirm_yes_btn.clicked.connect(self.confirm_deletion)
-        
+        self.confirm_layout.addWidget(self.confirm_yes_btn)
+
         self.confirm_no_btn = QPushButton(tr("btn_cancel"))
+        self.confirm_no_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_no_btn.setStyleSheet("padding: 5px 12px;")
         self.confirm_no_btn.clicked.connect(self.cancel_deletion)
-        
-        self.confirm_btns_layout.addWidget(self.confirm_yes_btn)
-        self.confirm_btns_layout.addWidget(self.confirm_no_btn)
-        self.confirm_btns_layout.addStretch()
-        self.confirm_layout.addLayout(self.confirm_btns_layout)
+        self.confirm_layout.addWidget(self.confirm_no_btn)
+
+        self.confirm_layout.addStretch()
 
         self.main_layout.addWidget(self.confirmation_widget)
 
@@ -146,6 +153,48 @@ class ProjectTodoTab(QWidget):
         self.view_stack = QStackedWidget()
         self.main_layout.addWidget(self.view_stack)
 
+        # Vista Clásica (Barra de selección masiva + QSplitter)
+        self.classic_view_widget = QWidget()
+        self.classic_view_layout = QVBoxLayout(self.classic_view_widget)
+        self.classic_view_layout.setContentsMargins(0, 0, 0, 0)
+        self.classic_view_layout.setSpacing(6)
+
+        self.selection_bar = QWidget()
+        self.selection_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.selection_bar.setVisible(False)
+        selection_layout = QHBoxLayout(self.selection_bar)
+        selection_layout.setContentsMargins(0, 2, 0, 2)
+        selection_layout.setSpacing(8)
+
+        self.select_all_checkbox = VisibleCheckBox(tr("select_all"))
+        self.select_all_checkbox.setCursor(Qt.PointingHandCursor)
+        self.select_all_checkbox.clicked.connect(self._on_select_all_clicked)
+        selection_layout.addWidget(self.select_all_checkbox)
+
+        selection_layout.addStretch()
+
+        self.delete_selected_btn = QPushButton(tr("delete_selected"))
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_selected_btn.setIconSize(QSize(13, 13))
+        self.delete_selected_btn.setCursor(Qt.PointingHandCursor)
+        self.delete_selected_btn.setStyleSheet("""
+            QPushButton {
+                padding: 4px 10px;
+                border-radius: 4px;
+                border: 1px solid #e74c3c;
+                color: #e74c3c;
+                background: transparent;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: rgba(231, 76, 60, 0.14);
+            }
+        """)
+        self.delete_selected_btn.clicked.connect(self.on_delete_selected_clicked)
+        selection_layout.addWidget(self.delete_selected_btn)
+
+        self.classic_view_layout.addWidget(self.selection_bar)
+
         # Divisor redimensionable (QSplitter) para vista clásica
         self.splitter = QSplitter(Qt.Horizontal)
 
@@ -157,28 +206,9 @@ class ProjectTodoTab(QWidget):
         self.todo_list_widget = QListWidget()
         self.todo_list_widget.setDragDropMode(QAbstractItemView.InternalMove)
         self.todo_list_widget.itemClicked.connect(self.select_todo_item)
-        
-        self.add_button = QPushButton(tr("new_list"))
-        self.add_button.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
-        self.add_button.setIconSize(QSize(14, 14))
-        self.add_button.clicked.connect(self.create_new_todo)
-
-        self.refresh_button = QPushButton(tr("refresh"))
-        self.refresh_button.setIcon(get_fa_icon("rotate", color="#9cdcfe", size=14))
-        self.refresh_button.setIconSize(QSize(14, 14))
-        self.refresh_button.clicked.connect(self.load_todos)
-        
-        # Botón Eliminar
-        self.delete_button = QPushButton(tr("delete_list"))
-        self.delete_button.setIcon(get_fa_icon("trash", color="#ff4d4d", size=14))
-        self.delete_button.setIconSize(QSize(14, 14))
-        self.delete_button.setStyleSheet("color: #ff4d4d;")
-        self.delete_button.clicked.connect(self.delete_current_todo)
+        self.todo_list_widget.model().rowsMoved.connect(self._on_rows_moved)
 
         self.left_panel_layout.addWidget(self.todo_list_widget)
-        self.left_panel_layout.addWidget(self.add_button)
-        self.left_panel_layout.addWidget(self.refresh_button)
-        self.left_panel_layout.addWidget(self.delete_button)
 
         # --- Panel Derecho ---
         self.right_panel = QWidget()
@@ -236,7 +266,8 @@ class ProjectTodoTab(QWidget):
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 2)
 
-        self.view_stack.addWidget(self.splitter)
+        self.classic_view_layout.addWidget(self.splitter, stretch=1)
+        self.view_stack.addWidget(self.classic_view_widget)
 
         # Tablero Kanban con cards arrastrables estilo Jira/Trello
         self.kanban_board = KanbanBoardWidget(self.main_window, self.project_id)
@@ -248,60 +279,232 @@ class ProjectTodoTab(QWidget):
         self.save_timer.setSingleShot(True)
         self.save_timer.timeout.connect(self.save_current_todo)
 
-    def delete_current_todo(self):
-        if not self.current_todo_id:
+    def _attach_todo_item_widget(self, item, title, checked=False):
+        item.setText("")
+        item.setData(Qt.UserRole + 1, title)
+        item.setData(Qt.UserRole + 2, bool(checked))
+
+        row_widget = QWidget()
+        row_widget.setStyleSheet("background: transparent;")
+        row_layout = QHBoxLayout(row_widget)
+        row_layout.setContentsMargins(6, 4, 6, 4)
+        row_layout.setSpacing(8)
+
+        checkbox = VisibleCheckBox()
+        checkbox.setCursor(Qt.PointingHandCursor)
+        checkbox.setChecked(bool(checked))
+        checkbox.toggled.connect(
+            lambda is_checked, target_item=item: self._on_todo_checkbox_toggled(target_item, is_checked)
+        )
+        row_layout.addWidget(checkbox)
+
+        title_label = QLabel(title)
+        title_label.setStyleSheet("background: transparent;")
+        title_label.setMinimumWidth(0)
+        title_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        row_layout.addWidget(title_label, stretch=1)
+
+        item.setSizeHint(QSize(0, max(30, row_widget.sizeHint().height())))
+        self.todo_list_widget.setItemWidget(item, row_widget)
+
+    def _get_item_checkbox(self, item):
+        widget = self.todo_list_widget.itemWidget(item)
+        if widget is None:
+            return None
+        return widget.findChild(VisibleCheckBox)
+
+    def _get_item_title(self, item):
+        return item.data(Qt.UserRole + 1) or ""
+
+    def _get_checked_items(self, visible_only=True):
+        checked = []
+        for i in range(self.todo_list_widget.count()):
+            item = self.todo_list_widget.item(i)
+            if visible_only and item.isHidden():
+                continue
+            cb = self._get_item_checkbox(item)
+            if cb is not None and cb.isChecked():
+                checked.append(item)
+        return checked
+
+    def _update_selection_controls(self):
+        visible_count = 0
+        checked_count = 0
+        for i in range(self.todo_list_widget.count()):
+            item = self.todo_list_widget.item(i)
+            if item.isHidden():
+                continue
+            visible_count += 1
+            cb = self._get_item_checkbox(item)
+            if cb is not None and cb.isChecked():
+                checked_count += 1
+
+        has_selection = checked_count > 0
+        self.selection_bar.setVisible(has_selection)
+
+        self.select_all_checkbox.blockSignals(True)
+        self.select_all_checkbox.setEnabled(has_selection)
+        self.select_all_checkbox.setChecked(visible_count > 0 and checked_count == visible_count)
+        self.select_all_checkbox.blockSignals(False)
+
+        self.delete_selected_btn.setEnabled(has_selection)
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_selected_btn.setText(
+            tr("delete_selected_count").format(count=checked_count)
+            if has_selection
+            else tr("delete_selected")
+        )
+
+    def _on_todo_checkbox_toggled(self, item, checked):
+        item.setData(Qt.UserRole + 2, bool(checked))
+        if self.confirmation_widget.isVisible():
+            self.cancel_deletion()
+        self._update_selection_controls()
+
+    def _on_select_all_clicked(self, checked):
+        for i in range(self.todo_list_widget.count()):
+            item = self.todo_list_widget.item(i)
+            if item.isHidden():
+                continue
+            cb = self._get_item_checkbox(item)
+            if cb is not None:
+                cb.blockSignals(True)
+                cb.setChecked(checked)
+                cb.blockSignals(False)
+            item.setData(Qt.UserRole + 2, bool(checked))
+        if self.confirmation_widget.isVisible():
+            self.cancel_deletion()
+        self._update_selection_controls()
+
+    def _on_rows_moved(self, *_args):
+        QTimer.singleShot(0, self._rebuild_todo_item_widgets)
+
+    def _rebuild_todo_item_widgets(self):
+        for i in range(self.todo_list_widget.count()):
+            item = self.todo_list_widget.item(i)
+            if self.todo_list_widget.itemWidget(item) is None:
+                self._attach_todo_item_widget(
+                    item,
+                    self._get_item_title(item),
+                    bool(item.data(Qt.UserRole + 2)),
+                )
+
+    def _update_confirm_label(self):
+        if self._confirm_mode == "single":
+            self.confirm_label.setText(
+                tr("confirm_delete_record").format(key=self._confirm_title_text)
+            )
+        elif self._confirm_mode == "bulk":
+            self.confirm_label.setText(
+                tr("confirm_delete_selected_lists").format(count=self._confirm_count)
+            )
+
+    def on_delete_selected_clicked(self):
+        checked_items = self._get_checked_items(visible_only=True)
+        if not checked_items:
             return
-        
-        title = self.title_input.text()
-        self.confirm_label.setText(f"Delete '{title}'?")
+        self._todos_to_delete = [
+            item.data(Qt.UserRole) for item in checked_items if item.data(Qt.UserRole)
+        ]
+        if not self._todos_to_delete:
+            return
+        if len(checked_items) == 1:
+            self._confirm_mode = "single"
+            self._confirm_title_text = self._get_item_title(checked_items[0])
+            self._confirm_count = 1
+        else:
+            self._confirm_mode = "bulk"
+            self._confirm_title_text = ""
+            self._confirm_count = len(checked_items)
+        self._update_confirm_label()
         self.confirmation_widget.setVisible(True)
-        self.delete_button.setEnabled(False)
-        self.add_button.setEnabled(False)
 
     def confirm_deletion(self):
-        if self.current_todo_id:
-            self.todos_collection.delete_one({"_id": ObjectId(self.current_todo_id)})
-            
-            # Clean vars
-            self.current_todo_id = None
-            self.current_todo_item = None
-            self.title_input.clear()
-            self.text_editor.clear()
-            
+        ids_to_delete = list(self._todos_to_delete)
+        if not ids_to_delete and self.current_todo_id:
+            ids_to_delete = [self.current_todo_id]
+
+        deleted_count = 0
+        single_title = self._confirm_title_text
+        if ids_to_delete:
+            self.save_timer.stop()
+            for tid in ids_to_delete:
+                res = self.todos_collection.delete_one({"_id": ObjectId(tid)}) if ObjectId.is_valid(str(tid)) else self.todos_collection.delete_one({"_id": tid})
+                if getattr(res, "deleted_count", 0) == 0:
+                    self.todos_collection.delete_one({"_id": str(tid)})
+            deleted_count = len(ids_to_delete)
+
+            if self.current_todo_id in ids_to_delete:
+                self.current_todo_id = None
+                self.current_todo_item = None
+                self.title_input.blockSignals(True)
+                self.text_editor.blockSignals(True)
+                self.title_input.clear()
+                self.text_editor.clear()
+                self.title_input.blockSignals(False)
+                self.text_editor.blockSignals(False)
+
             self.load_todos()
+
         self.cancel_deletion()
 
+        if deleted_count:
+            msg = (
+                tr("list_deleted_title").format(title=single_title)
+                if deleted_count == 1
+                else tr("lists_deleted_count").format(count=deleted_count)
+            )
+            if hasattr(self.main_window, "show_snackbar"):
+                self.main_window.show_snackbar(msg, 2500)
+            elif hasattr(self.main_window, "statusBar"):
+                self.main_window.statusBar().showMessage(msg, 2500)
+
     def cancel_deletion(self):
+        self._todos_to_delete = []
+        self._confirm_mode = None
+        self._confirm_title_text = ""
+        self._confirm_count = 0
         self.confirmation_widget.setVisible(False)
-        self.delete_button.setEnabled(True)
-        self.add_button.setEnabled(True)
 
     def load_todos(self):
+        self.cancel_deletion()
         self.title_input.blockSignals(True)
         self.text_editor.blockSignals(True)
         self.todo_list_widget.clear()
         
         todos = self.todos_collection.find({"project_id": str(self.project_id)})
         for todo in todos:
-            item = QListWidgetItem(todo["title"])
+            item = QListWidgetItem()
             item.setData(Qt.UserRole, str(todo["_id"]))
             self.todo_list_widget.addItem(item)
+            self._attach_todo_item_widget(item, todo.get("title", ""), False)
         
         self.title_input.blockSignals(False)
         self.text_editor.blockSignals(False)
 
         if hasattr(self, "search_input") and self.search_input.text():
             self.filter_classic_todos(self.search_input.text())
+        else:
+            self._update_selection_controls()
 
-        if self.todo_list_widget.count() > 0:
+        first_visible_row = next(
+            (i for i in range(self.todo_list_widget.count()) if not self.todo_list_widget.item(i).isHidden()),
+            None,
+        )
+        if first_visible_row is not None:
             self.title_input.setEnabled(True)
             self.text_editor.setEnabled(True)
-            self.todo_list_widget.setCurrentRow(0)
-            self.select_todo_item(self.todo_list_widget.currentItem())
+            self.todo_list_widget.setCurrentRow(first_visible_row)
+            self.select_todo_item(self.todo_list_widget.item(first_visible_row))
         else:
             self.current_todo_id = None
+            self.current_todo_item = None
+            self.title_input.blockSignals(True)
+            self.text_editor.blockSignals(True)
             self.title_input.clear()
             self.text_editor.clear()
+            self.title_input.blockSignals(False)
+            self.text_editor.blockSignals(False)
             self.title_input.setEnabled(False)
             self.text_editor.setEnabled(False)
             self.title_input.setPlaceholderText(tr("no_tasks_placeholder"))
@@ -383,7 +586,12 @@ class ProjectTodoTab(QWidget):
             item_to_update = self.current_todo_item
             if item_to_update:
                 try:
-                    item_to_update.setText(title)
+                    item_to_update.setData(Qt.UserRole + 1, title)
+                    row_widget = self.todo_list_widget.itemWidget(item_to_update)
+                    if row_widget is not None:
+                        label = row_widget.findChild(QLabel)
+                        if label is not None:
+                            label.setText(title)
                 except RuntimeError:
                     self.current_todo_item = None
 
@@ -459,6 +667,7 @@ class ProjectTodoTab(QWidget):
     def switch_to_board_view(self):
         """Cambia a la vista de tablero Kanban en 1 solo clic garantizado."""
         if self.view_stack.currentIndex() != 1:
+            self.cancel_deletion()
             if self.current_todo_id:
                 self.save_current_todo()
             self.view_stack.setCurrentIndex(1)
@@ -484,8 +693,18 @@ class ProjectTodoTab(QWidget):
         query = query.strip().lower()
         for i in range(self.todo_list_widget.count()):
             item = self.todo_list_widget.item(i)
-            matches = query in (item.text() or "").lower()
+            matches = query in self._get_item_title(item).lower()
             item.setHidden(not matches)
+            if not matches:
+                cb = self._get_item_checkbox(item)
+                if cb is not None and cb.isChecked():
+                    cb.blockSignals(True)
+                    cb.setChecked(False)
+                    cb.blockSignals(False)
+                item.setData(Qt.UserRole + 2, False)
+        if self.confirmation_widget.isVisible():
+            self.cancel_deletion()
+        self._update_selection_controls()
 
     def add_column_clicked(self):
         if self.view_stack.currentIndex() != 1:
@@ -557,12 +776,12 @@ class ProjectTodoTab(QWidget):
     def retranslate_ui(self):
         if getattr(self, "current_project_name", ""):
             self.project_header_label.setText(format_project_header(self.current_project_name))
-        self.confirm_label.setText(tr("delete_todo_confirm"))
+        self.select_all_checkbox.setText(tr("select_all"))
+        self._update_selection_controls()
+        if self.confirmation_widget.isVisible():
+            self._update_confirm_label()
         self.confirm_yes_btn.setText(tr("btn_yes_delete"))
         self.confirm_no_btn.setText(tr("btn_cancel"))
-        self.add_button.setText(tr("new_list"))
-        self.refresh_button.setText(tr("refresh"))
-        self.delete_button.setText(tr("delete_list"))
         self.checkbox_button.setText(tr("insert_task"))
         self.clean_button.setToolTip(tr("clean_format"))
         self.bold_btn.setToolTip(tr("bold"))

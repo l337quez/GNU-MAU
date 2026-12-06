@@ -2,7 +2,9 @@ import re
 import sys, os, subprocess, webbrowser
 import html
 import json
-from PySide6.QtGui import QTextCursor, QTextCharFormat, QTextBlockFormat 
+from PySide6.QtCore import Qt, QSize, QRectF
+from PySide6.QtGui import QTextCursor, QTextCharFormat, QTextBlockFormat, QPainter, QPainterPath, QPen, QColor, QPalette
+from PySide6.QtWidgets import QCheckBox
 
 SECRET_MASK = "••••••••••••"
 
@@ -465,7 +467,9 @@ def patch_mongita():
 
         def patched_put_metadata(self, collection, metadata):
             file_attrs_path = self._get_full_path(collection, "$.file_attrs")
-            if os.path.exists(file_attrs_path):
+            mtime = os.path.getmtime(file_attrs_path) if os.path.exists(file_attrs_path) else 0
+            cached_mtime = getattr(self, "_file_attrs_mtime", {}).get(collection, -1)
+            if os.path.exists(file_attrs_path) and mtime != cached_mtime:
                 try:
                     with open(file_attrs_path, "rb") as f:
                         disk_attrs = bson.decode(f.read())
@@ -476,7 +480,9 @@ def patch_mongita():
                 except Exception:
                     pass
             ret = orig_put_metadata(self, collection, metadata)
-            if hasattr(self, "_file_attrs_mtime") and os.path.exists(file_attrs_path):
+            if not hasattr(self, "_file_attrs_mtime"):
+                self._file_attrs_mtime = {}
+            if os.path.exists(file_attrs_path):
                 try:
                     self._file_attrs_mtime[collection] = os.path.getmtime(file_attrs_path)
                 except Exception:
@@ -487,6 +493,61 @@ def patch_mongita():
         disk_engine.DiskEngine.put_metadata = patched_put_metadata
     except Exception as e:
         print(f"Aviso: No se pudo aplicar el parche multi-proceso de Mongita: {e}")
+
+
+class VisibleCheckBox(QCheckBox):
+    """QCheckBox con indicador de alto contraste uniforme en temas claros y oscuros."""
+
+    BOX_SIZE = 16
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        text = self.text()
+        if not text:
+            return QSize(self.BOX_SIZE + 4, self.BOX_SIZE + 4)
+        return QSize(self.BOX_SIZE + 8 + fm.horizontalAdvance(text) + 4, max(self.BOX_SIZE + 4, fm.height() + 4))
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+
+        box = float(self.BOX_SIZE)
+        text = self.text()
+        x = 2.0 if text else max(0.0, (self.width() - box) / 2.0)
+        y = max(0.0, (self.height() - box) / 2.0)
+        rect = QRectF(x, y, box, box)
+
+        accent = QColor("#3b82f6")
+        if self.isChecked():
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(accent)
+            painter.drawRoundedRect(rect, 3.5, 3.5)
+
+            check_pen = QPen(QColor("#ffffff"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(check_pen)
+            path = QPainterPath()
+            path.moveTo(x + 3.5, y + 8.3)
+            path.lineTo(x + 6.7, y + 11.5)
+            path.lineTo(x + 12.5, y + 4.7)
+            painter.drawPath(path)
+        else:
+            border_color = accent if self.underMouse() else QColor("#7a828e")
+            painter.setPen(QPen(border_color, 1.5))
+            painter.setBrush(QColor(128, 128, 128, 22))
+            painter.drawRoundedRect(rect, 3.5, 3.5)
+
+        if text:
+            painter.setPen(self.palette().color(QPalette.WindowText))
+            text_x = int(x + box + 7)
+            painter.drawText(
+                text_x, 0, max(0, self.width() - text_x), self.height(),
+                Qt.AlignVCenter | Qt.AlignLeft, text,
+            )
+
+        painter.end()
 
 
 # Aplicar el parche automáticamente al importar utils

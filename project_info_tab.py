@@ -1,67 +1,13 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit, QHBoxLayout, QPushButton, QScrollArea, 
                                QCompleter, QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QApplication, QFileDialog, QAbstractItemView, QCheckBox, QComboBox)
-from PySide6.QtCore import Slot, Qt, QSize, QRectF
-from PySide6.QtGui import QIcon, QClipboard, QPainter, QPainterPath, QPen, QColor, QPalette
+from PySide6.QtCore import Slot, Qt, QSize
+from PySide6.QtGui import QIcon, QClipboard
 import json, sys, os
 from bson.objectid import ObjectId
-from utils import (SECRET_MASK, format_project_header, get_fa_icon, get_resource_path,
-                   make_relative_path, open_system_terminal, open_browser, is_windows)
+from utils import (SECRET_MASK, VisibleCheckBox, format_project_header, get_fa_icon,
+                   get_resource_path, make_relative_path, open_system_terminal,
+                   open_browser, is_windows)
 from i18n import tr
-
-
-class _VisibleCheckBox(QCheckBox):
-    """QCheckBox con indicador de alto contraste uniforme en temas claros y oscuros."""
-
-    BOX_SIZE = 16
-
-    def sizeHint(self):
-        fm = self.fontMetrics()
-        text = self.text()
-        if not text:
-            return QSize(self.BOX_SIZE + 4, self.BOX_SIZE + 4)
-        return QSize(self.BOX_SIZE + 8 + fm.horizontalAdvance(text) + 4, max(self.BOX_SIZE + 4, fm.height() + 4))
-
-    def hitButton(self, pos):
-        return self.rect().contains(pos)
-
-    def paintEvent(self, _event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        box = float(self.BOX_SIZE)
-        text = self.text()
-        x = 2.0 if text else max(0.0, (self.width() - box) / 2.0)
-        y = max(0.0, (self.height() - box) / 2.0)
-        rect = QRectF(x, y, box, box)
-
-        accent = QColor("#3b82f6")
-        if self.isChecked():
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(accent)
-            painter.drawRoundedRect(rect, 3.5, 3.5)
-
-            check_pen = QPen(QColor("#ffffff"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            painter.setPen(check_pen)
-            path = QPainterPath()
-            path.moveTo(x + 3.5, y + 8.3)
-            path.lineTo(x + 6.7, y + 11.5)
-            path.lineTo(x + 12.5, y + 4.7)
-            painter.drawPath(path)
-        else:
-            border_color = accent if self.underMouse() else QColor("#7a828e")
-            painter.setPen(QPen(border_color, 1.5))
-            painter.setBrush(QColor(128, 128, 128, 22))
-            painter.drawRoundedRect(rect, 3.5, 3.5)
-
-        if text:
-            painter.setPen(self.palette().color(QPalette.WindowText))
-            text_x = int(x + box + 7)
-            painter.drawText(
-                text_x, 0, max(0, self.width() - text_x), self.height(),
-                Qt.AlignVCenter | Qt.AlignLeft, text,
-            )
-
-        painter.end()
 
 class ProjectInfoTab(QWidget):
     def __init__(self, main_window):
@@ -103,7 +49,7 @@ class ProjectInfoTab(QWidget):
         selection_layout.setContentsMargins(0, 2, 0, 2)
         selection_layout.setSpacing(8)
 
-        self.select_all_checkbox = _VisibleCheckBox(tr("select_all"))
+        self.select_all_checkbox = VisibleCheckBox(tr("select_all"))
         self.select_all_checkbox.setCursor(Qt.PointingHandCursor)
         self.select_all_checkbox.clicked.connect(self._on_select_all_clicked)
         selection_layout.addWidget(self.select_all_checkbox)
@@ -301,7 +247,7 @@ class ProjectInfoTab(QWidget):
         cb_layout = QHBoxLayout(container)
         cb_layout.setContentsMargins(0, 0, 0, 0)
         cb_layout.setAlignment(Qt.AlignCenter)
-        checkbox = _VisibleCheckBox()
+        checkbox = VisibleCheckBox()
         checkbox.setCursor(Qt.PointingHandCursor)
         checkbox.toggled.connect(self._on_row_checkbox_toggled)
         cb_layout.addWidget(checkbox)
@@ -433,12 +379,6 @@ class ProjectInfoTab(QWidget):
         )
         actions_layout.addWidget(copy_button)
 
-        delete_button = QPushButton()
-        delete_button.setIcon(QIcon(get_resource_path("assets/icons/delete.png")))
-        delete_button.setMaximumSize(24, 24)
-        delete_button.clicked.connect(self.on_delete_clicked)
-        actions_layout.addWidget(delete_button)
-
         save_button = QPushButton()
         save_button.setIcon(QIcon(get_resource_path("assets/icons/save.png")))
         save_button.setMaximumSize(24, 24)
@@ -494,24 +434,6 @@ class ProjectInfoTab(QWidget):
             self.confirm_label.setText(
                 tr("confirm_delete_selected_records").format(count=self._confirm_count)
             )
-
-    @Slot()
-    def on_delete_clicked(self):
-        button = self.sender()
-        if button:
-            from PySide6.QtCore import QPoint
-            # Map point to the table's viewport for accurate index detection
-            pos = button.mapTo(self.additional_info_table.viewport(), QPoint(0, 0))
-            index = self.additional_info_table.indexAt(pos)
-            if index.isValid():
-                self.row_to_delete = index.row()
-                self.rows_to_delete = [self.row_to_delete]
-                key_item = self.additional_info_table.item(self.row_to_delete, 1)
-                self._confirm_mode = "single"
-                self._confirm_key_text = key_item.text() if key_item else ""
-                self._confirm_count = 1
-                self._update_confirm_label()
-                self.confirmation_widget.setVisible(True)
 
     @Slot()
     def on_delete_selected_clicked(self):
