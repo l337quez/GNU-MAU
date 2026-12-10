@@ -973,6 +973,8 @@ class MainWindow(QMainWindow):
             print("Mongita: Colección 'todos' creada automáticamente al primer insert.")
         if 'categories' not in self.db.list_collection_names():
             print("Mongita: Colección 'categories' creada automáticamente al primer insert.")
+        if 'notes' not in self.db.list_collection_names():
+            print("Mongita: Colección 'notes' creada automáticamente al primer insert.")
 
     def show_create_project_form(self):
         self.current_project_item = None
