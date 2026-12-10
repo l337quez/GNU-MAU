@@ -156,6 +156,9 @@ class ProjectTab(QWidget):
 
         # ── Save button (above the list) ─────────────────────────────────────
         self.save_all_button = QPushButton(tr("btn_save"))
+        self.save_all_button.setIcon(get_fa_icon("floppy-disk", color="#ffffff", size=14))
+        self.save_all_button.setIconSize(QSize(14, 14))
+        self.save_all_button.setCursor(Qt.PointingHandCursor)
         self.save_all_button.setStyleSheet("""
             QPushButton {
                 font-weight: bold;
@@ -548,6 +551,8 @@ class ProjectTab(QWidget):
             tr("table_key"), tr("table_value"), tr("table_actions")
         ])
         self.save_all_button.setText(tr("btn_save"))
+        self.save_all_button.setIcon(get_fa_icon("floppy-disk", color="#ffffff", size=14))
+        self.save_all_button.setIconSize(QSize(14, 14))
         self.change_icon_button.setText("")
         self.change_icon_button.setToolTip(tr("btn_gif"))
 

@@ -35,7 +35,7 @@ class NewNoteDialog(QDialog):
         layout.addWidget(self.type_label)
         self.md_radio = QRadioButton(tr("note_type_md", "Markdown (.md)"))
         self.txt_radio = QRadioButton(tr("note_type_txt", "Rich Text (.txt)"))
-        self.card_radio = QRadioButton(tr("note_type_card", "Quick Note (Mongita)"))
+        self.card_radio = QRadioButton(tr("note_type_card", "Quick Note"))
 
         if default_type == "card":
             self.card_radio.setChecked(True)

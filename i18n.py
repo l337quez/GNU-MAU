@@ -100,7 +100,7 @@ TRANSLATIONS = {
         "search_note": "Search note...",
         "new_note": "New note",
         "new_note_title": "New Note",
-        "note_type_card": "Quick Note (Mongita)",
+        "note_type_card": "Quick Note",
         "note_type_md": "Markdown (.md)",
         "note_type_txt": "Rich Text (.txt)",
         "note_type_label": "Note Type:",
@@ -122,6 +122,17 @@ TRANSLATIONS = {
         "notes_deleted_count": "{count} notes deleted.",
         "delete_note_confirm": "Delete note?",
         "write_notes_placeholder": "Write your notes here... Use Markdown or formatting buttons!",
+        
+        # Diagram Tab
+        "new_diagram": "New",
+        "center_view": "Center View",
+        "export_image": "Export Image",
+        "clear_scene": "Clear Scene",
+        "rename_diagram": "Rename Diagram",
+        "diagram_name_prompt": "New diagram name:",
+        "confirm_delete_selected_diagrams": "Are you sure you want to delete {count} selected diagrams?",
+        "diagram_deleted_name": "Diagram '{name}' deleted.",
+        "diagrams_deleted_count": "{count} diagrams deleted.",
         
         # Settings Tab
         "settings_title": "Settings",
@@ -233,7 +244,7 @@ TRANSLATIONS = {
         "search_note": "Buscar nota...",
         "new_note": "Nueva nota",
         "new_note_title": "Nueva nota",
-        "note_type_card": "Nota rápida (Mongita)",
+        "note_type_card": "Nota rápida",
         "note_type_md": "Markdown (.md)",
         "note_type_txt": "Texto enriquecido (.txt)",
         "note_type_label": "Tipo de nota:",
@@ -255,6 +266,17 @@ TRANSLATIONS = {
         "notes_deleted_count": "{count} notas eliminadas.",
         "delete_note_confirm": "¿Eliminar nota?",
         "write_notes_placeholder": "Escribe tus notas aquí... ¡Usa Markdown o los botones de formato!",
+        
+        # Diagram Tab
+        "new_diagram": "Nuevo",
+        "center_view": "Centrar vista",
+        "export_image": "Exportar imagen",
+        "clear_scene": "Limpiar escena",
+        "rename_diagram": "Renombrar diagrama",
+        "diagram_name_prompt": "Nuevo nombre del diagrama:",
+        "confirm_delete_selected_diagrams": "¿Estás seguro de eliminar {count} diagramas seleccionados?",
+        "diagram_deleted_name": "Diagrama '{name}' eliminado.",
+        "diagrams_deleted_count": "{count} diagramas eliminados.",
         
         # Settings Tab
         "settings_title": "Configuración",

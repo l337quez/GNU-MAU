@@ -258,12 +258,6 @@ class NoteCardWidget(QFrame):
         self.pinned_badge.setFont(badge_font)
         footer_layout.addWidget(self.pinned_badge)
 
-        self.source_badge = QLabel("Mongita")
-        source_font = QFont("Segoe UI", 8)
-        source_font.setPixelSize(11)
-        self.source_badge.setFont(source_font)
-        footer_layout.addWidget(self.source_badge)
-
         layout.addLayout(footer_layout)
 
     def _make_action_button(self) -> QPushButton:
@@ -318,10 +312,6 @@ class NoteCardWidget(QFrame):
         self.date_label.setStyleSheet(f"background: transparent; border: none; color: {pal['meta_fg']};")
         self.pinned_badge.setStyleSheet(
             f"background-color: {pal['pin_pill_bg']}; color: {pal['pin_pill_fg']}; "
-            "border: none; border-radius: 5px; padding: 2px 7px;"
-        )
-        self.source_badge.setStyleSheet(
-            f"background-color: {pal['pill_bg']}; color: {pal['pill_fg']}; "
             "border: none; border-radius: 5px; padding: 2px 7px;"
         )
 

@@ -1,11 +1,13 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, 
                                QLineEdit, QListWidget, QListWidgetItem, 
                                QMessageBox, QSplitter, QInputDialog, QLabel, QDialog,
-                               QDialogButtonBox, QMenu, QCompleter, QComboBox, QFileDialog)
+                               QDialogButtonBox, QMenu, QCompleter, QComboBox, QFileDialog,
+                               QSizePolicy)
 from PySide6.QtCore import Qt, Slot, QByteArray, QObject, QEvent
 import os
 import json
-from utils import format_project_header, get_fa_icon
+from utils import VisibleCheckBox, format_project_header, get_fa_icon
+from i18n import tr
 
 from qtpynodeeditor import (FlowScene, FlowView, DataModelRegistry, 
                             NodeDataModel, PortType, NodeDataType,
@@ -948,6 +950,10 @@ class ProjectDiagramTab(QWidget):
         self.current_project_name = ""
         self.project_id = None
         self.diagrams_dir = ""
+        self._diagrams_to_delete = []
+        self._confirm_mode = None
+        self._confirm_name_text = ""
+        self._confirm_count = 0
 
         if not HAS_NODE_EDITOR:
             layout = QVBoxLayout(self)
@@ -971,33 +977,70 @@ class ProjectDiagramTab(QWidget):
         self.main_layout.addWidget(self.project_header_label)
 
         # Confirmation Widget (Inline - Top Level)
-        from PySide6.QtWidgets import QSizePolicy
         self.confirmation_widget = QWidget()
         self.confirmation_widget.setVisible(False)
-        self.confirmation_widget.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        
-        self.confirm_layout = QVBoxLayout(self.confirmation_widget)
-        self.confirm_layout.setContentsMargins(0, 0, 0, 10)
-        self.confirm_layout.setSpacing(5)
+        self.confirm_layout = QHBoxLayout(self.confirmation_widget)
+        self.confirm_layout.setContentsMargins(0, 5, 0, 5)
+        self.confirm_layout.setSpacing(8)
 
-        self.confirm_label = QLabel("Delete this Diagram?")
-        self.confirm_label.setStyleSheet("color: #ff4d4d; font-weight: bold; font-size: 14px;")
+        self.confirm_label = QLabel("")
+        self.confirm_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
         self.confirm_layout.addWidget(self.confirm_label)
 
-        self.confirm_btns_layout = QHBoxLayout()
-        self.confirm_yes_btn = QPushButton("Yes, Delete")
-        self.confirm_yes_btn.setStyleSheet("background-color: #ff4d4d; color: white; padding: 5px 15px;")
+        self.confirm_yes_btn = QPushButton(tr("btn_yes_delete"))
+        self.confirm_yes_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_yes_btn.setStyleSheet(
+            "background-color: #e74c3c; color: white; padding: 5px 12px; border: none; border-radius: 4px; font-weight: bold;"
+        )
         self.confirm_yes_btn.clicked.connect(self.perform_delete)
-        
-        self.confirm_no_btn = QPushButton("Cancel")
+        self.confirm_layout.addWidget(self.confirm_yes_btn)
+
+        self.confirm_no_btn = QPushButton(tr("btn_cancel"))
+        self.confirm_no_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_no_btn.setStyleSheet("padding: 5px 12px;")
         self.confirm_no_btn.clicked.connect(self.cancel_delete)
-        
-        self.confirm_btns_layout.addWidget(self.confirm_yes_btn)
-        self.confirm_btns_layout.addWidget(self.confirm_no_btn)
-        self.confirm_btns_layout.addStretch()
-        self.confirm_layout.addLayout(self.confirm_btns_layout)
+        self.confirm_layout.addWidget(self.confirm_no_btn)
+
+        self.confirm_layout.addStretch()
 
         self.main_layout.addWidget(self.confirmation_widget)
+
+        # Selection Bar (Multi-select)
+        self.selection_bar = QWidget()
+        self.selection_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.selection_bar.setVisible(False)
+        selection_layout = QHBoxLayout(self.selection_bar)
+        selection_layout.setContentsMargins(0, 2, 0, 2)
+        selection_layout.setSpacing(8)
+
+        self.select_all_checkbox = VisibleCheckBox(tr("select_all"))
+        self.select_all_checkbox.setCursor(Qt.PointingHandCursor)
+        self.select_all_checkbox.clicked.connect(self._on_select_all_clicked)
+        selection_layout.addWidget(self.select_all_checkbox)
+
+        selection_layout.addStretch()
+
+        self.delete_selected_btn = QPushButton(tr("delete_selected"))
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_selected_btn.setIconSize(QSize(13, 13))
+        self.delete_selected_btn.setCursor(Qt.PointingHandCursor)
+        self.delete_selected_btn.setStyleSheet("""
+            QPushButton {
+                padding: 4px 10px;
+                border-radius: 4px;
+                border: 1px solid #e74c3c;
+                color: #e74c3c;
+                background: transparent;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: rgba(231, 76, 60, 0.14);
+            }
+        """)
+        self.delete_selected_btn.clicked.connect(self.on_delete_selected_clicked)
+        selection_layout.addWidget(self.delete_selected_btn)
+
+        self.main_layout.addWidget(self.selection_bar)
 
         # Explorer section (Left)
         self.explorer_group = QWidget()
@@ -1005,55 +1048,43 @@ class ProjectDiagramTab(QWidget):
         self.explorer_layout.setContentsMargins(0, 0, 0, 0)
         
         self.diagrams_list = QListWidget()
-        self.diagrams_list.setStyleSheet("QListWidget QLineEdit { padding: 0px; margin: 0px; height: 26px; }")
         self.diagrams_list.itemClicked.connect(self.open_selected_diagram)
-        self.diagrams_list.itemChanged.connect(self.on_diagram_renamed)
+        self.diagrams_list.itemDoubleClicked.connect(self._prompt_rename_diagram)
         self.diagrams_list.installEventFilter(self)
         self.explorer_layout.addWidget(self.diagrams_list)
-
-        # Bottom buttons for explorer
-        self.bottom_buttons_layout = QVBoxLayout()
-        self.bottom_buttons_layout.setSpacing(5)
-        
-        self.new_btn = QPushButton("New")
-        self.new_btn.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
-        self.new_btn.setIconSize(QSize(14, 14))
-        self.new_btn.setFixedHeight(32)
-        self.new_btn.clicked.connect(self.create_new_diagram)
-        
-        self.delete_btn = QPushButton("Delete")
-        self.delete_btn.setIcon(get_fa_icon("trash", color="#ff4d4d", size=14))
-        self.delete_btn.setIconSize(QSize(14, 14))
-        self.delete_btn.setFixedHeight(32)
-        self.delete_btn.setStyleSheet("color: #ff4d4d;")
-        self.delete_btn.clicked.connect(self.delete_selected_diagram)
-        
-        self.bottom_buttons_layout.addWidget(self.new_btn)
-        self.bottom_buttons_layout.addWidget(self.delete_btn)
-        self.explorer_layout.addLayout(self.bottom_buttons_layout)
         
         # Editor section (Right)
         self.editor_group = QWidget()
         self.editor_layout = QVBoxLayout(self.editor_group)
         
         self.toolbar = QHBoxLayout()
-        self.center_btn = QPushButton("Center View")
+        self.new_btn = QPushButton(tr("new_diagram", "New"))
+        self.new_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.new_btn.setIconSize(QSize(14, 14))
+        self.new_btn.setFixedHeight(32)
+        self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.new_btn.clicked.connect(self.create_new_diagram)
+
+        self.center_btn = QPushButton(tr("center_view", "Center View"))
         self.center_btn.setIcon(get_fa_icon("crosshairs", color="#9cdcfe", size=14))
         self.center_btn.setIconSize(QSize(14, 14))
         self.center_btn.setFixedHeight(32)
         self.center_btn.clicked.connect(self.center_view)
         
-        self.clear_btn = QPushButton("Clear Scene")
+        self.clear_btn = QPushButton(tr("clear_scene", "Clear Scene"))
         self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
         self.clear_btn.setIconSize(QSize(14, 14))
+        self.clear_btn.setFixedHeight(32)
         self.clear_btn.clicked.connect(self.clear_scene)
         
-        self.export_img_btn = QPushButton("Export Image")
+        self.export_img_btn = QPushButton(tr("export_image", "Export Image"))
         self.export_img_btn.setIcon(get_fa_icon("file-export", color="#9cdcfe", size=14))
         self.export_img_btn.setIconSize(QSize(14, 14))
         self.export_img_btn.setFixedHeight(32)
         self.export_img_btn.clicked.connect(self.export_diagram_as_image)
         
+        self.toolbar.addWidget(self.new_btn)
+        self.toolbar.addSpacing(10)
         self.toolbar.addWidget(self.center_btn)
         self.toolbar.addSpacing(10)
         self.toolbar.addWidget(self.export_img_btn)
@@ -1099,13 +1130,16 @@ class ProjectDiagramTab(QWidget):
         return registry
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Delete:
-            if self.diagrams_list.hasFocus() and self.diagrams_list.currentItem():
-                self.delete_selected_diagram()
-            else:
-                super().keyPressEvent(event)
-        else:
-            super().keyPressEvent(event)
+        if event.key() == Qt.Key_Delete and self.diagrams_list.hasFocus():
+            checked_items = self._get_checked_items(visible_only=True)
+            if checked_items:
+                self._prompt_delete_items(checked_items)
+                return
+            current = self.diagrams_list.currentItem()
+            if current is not None:
+                self._prompt_delete_items([current])
+                return
+        super().keyPressEvent(event)
 
     def update_project_name(self, name):
         """Actualiza el encabezado contextual con el nombre del proyecto."""
@@ -1116,22 +1150,175 @@ class ProjectDiagramTab(QWidget):
     def retranslate_ui(self):
         if getattr(self, "current_project_name", ""):
             self.project_header_label.setText(format_project_header(self.current_project_name))
-        self.new_btn.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
+        if not hasattr(self, "new_btn"):
+            return
+        self.new_btn.setText(tr("new_diagram", "New"))
+        self.new_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
         self.new_btn.setIconSize(QSize(14, 14))
-        self.delete_btn.setIcon(get_fa_icon("trash", color="#ff4d4d", size=14))
-        self.delete_btn.setIconSize(QSize(14, 14))
+        self.center_btn.setText(tr("center_view", "Center View"))
         self.center_btn.setIcon(get_fa_icon("crosshairs", color="#9cdcfe", size=14))
         self.center_btn.setIconSize(QSize(14, 14))
-        self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
-        self.clear_btn.setIconSize(QSize(14, 14))
+        self.export_img_btn.setText(tr("export_image", "Export Image"))
         self.export_img_btn.setIcon(get_fa_icon("file-export", color="#9cdcfe", size=14))
         self.export_img_btn.setIconSize(QSize(14, 14))
+        self.clear_btn.setText(tr("clear_scene", "Clear Scene"))
+        self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
+        self.clear_btn.setIconSize(QSize(14, 14))
+        self.select_all_checkbox.setText(tr("select_all"))
+        self._update_selection_controls()
+        if self.confirmation_widget.isVisible():
+            self._update_confirm_label()
+        self.confirm_yes_btn.setText(tr("btn_yes_delete"))
+        self.confirm_no_btn.setText(tr("btn_cancel"))
+
+    def _attach_diagram_item_widget(self, item, filename, checked=False):
+        full_path = item.data(Qt.UserRole) or (
+            os.path.join(self.diagrams_dir, filename) if self.diagrams_dir else filename
+        )
+        item.setText("")
+        item.setData(Qt.UserRole, full_path)
+        item.setData(Qt.UserRole + 1, filename)
+        item.setData(Qt.UserRole + 2, bool(checked))
+
+        row_widget = QWidget()
+        row_widget.setStyleSheet("background: transparent;")
+        row_layout = QHBoxLayout(row_widget)
+        row_layout.setContentsMargins(6, 4, 6, 4)
+        row_layout.setSpacing(8)
+
+        checkbox = VisibleCheckBox()
+        checkbox.setCursor(Qt.PointingHandCursor)
+        checkbox.setChecked(bool(checked))
+        checkbox.toggled.connect(
+            lambda is_checked, target_item=item: self._on_diagram_checkbox_toggled(target_item, is_checked)
+        )
+        row_layout.addWidget(checkbox)
+
+        icon_label = QLabel()
+        icon_label.setStyleSheet("background: transparent;")
+        icon_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        icon_label.setPixmap(get_fa_icon("diagram-project", color="#9cdcfe", size=14).pixmap(QSize(14, 14)))
+        row_layout.addWidget(icon_label)
+
+        name_label = QLabel(filename)
+        name_label.setObjectName("diagram_name_label")
+        name_label.setStyleSheet("background: transparent;")
+        name_label.setMinimumWidth(0)
+        name_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        row_layout.addWidget(name_label, stretch=1)
+
+        row_widget.name_label = name_label
+        item.setSizeHint(QSize(0, max(30, row_widget.sizeHint().height())))
+        self.diagrams_list.setItemWidget(item, row_widget)
+
+    def _get_item_checkbox(self, item):
+        widget = self.diagrams_list.itemWidget(item)
+        if widget is None:
+            return None
+        return widget.findChild(VisibleCheckBox)
+
+    def _get_item_filename(self, item):
+        return item.data(Qt.UserRole + 1) or os.path.basename(item.data(Qt.UserRole) or "")
+
+    def _get_checked_items(self, visible_only=True):
+        checked = []
+        for i in range(self.diagrams_list.count()):
+            item = self.diagrams_list.item(i)
+            if visible_only and item.isHidden():
+                continue
+            cb = self._get_item_checkbox(item)
+            if cb is not None and cb.isChecked():
+                checked.append(item)
+        return checked
+
+    def _update_selection_controls(self):
+        visible_count = 0
+        checked_count = 0
+        for i in range(self.diagrams_list.count()):
+            item = self.diagrams_list.item(i)
+            if item.isHidden():
+                continue
+            visible_count += 1
+            cb = self._get_item_checkbox(item)
+            if cb is not None and cb.isChecked():
+                checked_count += 1
+
+        has_selection = checked_count > 0
+        self.selection_bar.setVisible(has_selection)
+
+        self.select_all_checkbox.blockSignals(True)
+        self.select_all_checkbox.setEnabled(has_selection)
+        self.select_all_checkbox.setChecked(visible_count > 0 and checked_count == visible_count)
+        self.select_all_checkbox.blockSignals(False)
+
+        self.delete_selected_btn.setEnabled(has_selection)
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_selected_btn.setText(
+            tr("delete_selected_count").format(count=checked_count)
+            if has_selection
+            else tr("delete_selected")
+        )
+
+    def _on_diagram_checkbox_toggled(self, item, checked):
+        item.setData(Qt.UserRole + 2, bool(checked))
+        if self.confirmation_widget.isVisible():
+            self.cancel_delete()
+        self._update_selection_controls()
+
+    def _on_select_all_clicked(self, checked):
+        for i in range(self.diagrams_list.count()):
+            item = self.diagrams_list.item(i)
+            if item.isHidden():
+                continue
+            cb = self._get_item_checkbox(item)
+            if cb is not None:
+                cb.blockSignals(True)
+                cb.setChecked(checked)
+                cb.blockSignals(False)
+            item.setData(Qt.UserRole + 2, bool(checked))
+        if self.confirmation_widget.isVisible():
+            self.cancel_delete()
+        self._update_selection_controls()
+
+    def _update_confirm_label(self):
+        if self._confirm_mode == "single":
+            self.confirm_label.setText(
+                tr("confirm_delete_record").format(key=self._confirm_name_text)
+            )
+        elif self._confirm_mode == "bulk":
+            self.confirm_label.setText(
+                tr("confirm_delete_selected_diagrams").format(count=self._confirm_count)
+            )
+
+    def _prompt_delete_items(self, items):
+        paths = [item.data(Qt.UserRole) for item in items if item and item.data(Qt.UserRole)]
+        if not paths:
+            return
+        self._diagrams_to_delete = paths
+        if len(items) == 1:
+            self._confirm_mode = "single"
+            self._confirm_name_text = self._get_item_filename(items[0])
+            self._confirm_count = 1
+        else:
+            self._confirm_mode = "bulk"
+            self._confirm_name_text = ""
+            self._confirm_count = len(paths)
+        self._update_confirm_label()
+        self.confirmation_widget.setVisible(True)
+
+    def on_delete_selected_clicked(self):
+        checked_items = self._get_checked_items(visible_only=True)
+        if not checked_items:
+            return
+        self._prompt_delete_items(checked_items)
 
     def set_project_id(self, project_id):
         self.project_id = str(project_id)
+        self.cancel_delete()
         self.diagrams_list.clear()
         self.clear_scene()
         self.current_diagram_file = None
+        self._update_selection_controls()
         
         if project_id:
             self.setEnabled(True)
@@ -1144,16 +1331,16 @@ class ProjectDiagramTab(QWidget):
             self.setEnabled(False)
 
     def load_diagrams_from_dir(self):
+        self.cancel_delete()
         self.diagrams_list.clear()
         if os.path.exists(self.diagrams_dir):
             files = [f for f in os.listdir(self.diagrams_dir) if f.endswith('.json')]
             for f in files:
-                item = QListWidgetItem(f)
-                item.setIcon(get_fa_icon("diagram-project", color="#9cdcfe", size=14))
+                item = QListWidgetItem()
                 item.setData(Qt.UserRole, os.path.join(self.diagrams_dir, f))
-                item.setFlags(item.flags() | Qt.ItemIsEditable)
-                item.setSizeHint(QSize(0, 30))
                 self.diagrams_list.addItem(item)
+                self._attach_diagram_item_widget(item, f, False)
+        self._update_selection_controls()
 
     @Slot()
     def create_new_diagram(self):
@@ -1251,19 +1438,6 @@ class ProjectDiagramTab(QWidget):
         self.view.centerOn(0, 0)
 
     @Slot()
-    def delete_selected_diagram(self):
-        current_item = self.diagrams_list.currentItem()
-        if not current_item: return
-        
-        self.to_delete_path = current_item.data(Qt.UserRole)
-        name = current_item.text()
-        
-        self.confirm_label.setText(f"Delete Diagram '{name}'?")
-        self.confirmation_widget.setVisible(True)
-        self.new_btn.setEnabled(False)
-        self.delete_btn.setEnabled(False)
-
-    @Slot()
     def export_diagram_as_image(self):
         if not self.scene: return
         
@@ -1305,35 +1479,62 @@ class ProjectDiagramTab(QWidget):
 
     @Slot()
     def perform_delete(self):
-        if hasattr(self, 'to_delete_path') and self.to_delete_path:
+        paths_to_delete = list(self._diagrams_to_delete)
+        single_name = self._confirm_name_text
+        deleted_names = []
+
+        if paths_to_delete:
             try:
-                if os.path.exists(self.to_delete_path):
-                    os.remove(self.to_delete_path)
-                
-                if self.current_diagram_file == self.to_delete_path:
-                    self.current_diagram_file = None
-                    self.clear_scene()
-                
-                self.load_diagrams_from_dir()
+                for path in paths_to_delete:
+                    if path and os.path.exists(path):
+                        os.remove(path)
+                        deleted_names.append(os.path.basename(path))
             except Exception as e:
                 QMessageBox.critical(self, "Error", f"Could not delete: {str(e)}")
                 return
+
+            if self.current_diagram_file in paths_to_delete:
+                self.current_diagram_file = None
+                self.clear_scene()
+
+            self.load_diagrams_from_dir()
+
         self.cancel_delete()
+        self._update_selection_controls()
+
+        deleted_count = len(deleted_names)
+        if deleted_count:
+            name_for_msg = single_name or deleted_names[0]
+            msg = (
+                tr("diagram_deleted_name").format(name=name_for_msg)
+                if deleted_count == 1
+                else tr("diagrams_deleted_count").format(count=deleted_count)
+            )
+            if hasattr(self.main_window, "show_snackbar"):
+                self.main_window.show_snackbar(msg, 2500)
+            elif hasattr(self.main_window, "statusBar"):
+                self.main_window.statusBar().showMessage(msg, 2500)
 
     def eventFilter(self, source, event):
         if source is self.diagrams_list and event.type() == QEvent.KeyPress:
             if event.key() == Qt.Key_Delete:
-                self.delete_selected_diagram()
-                return True
+                checked_items = self._get_checked_items(visible_only=True)
+                if checked_items:
+                    self._prompt_delete_items(checked_items)
+                    return True
+                current = self.diagrams_list.currentItem()
+                if current is not None:
+                    self._prompt_delete_items([current])
+                    return True
         return super().eventFilter(source, event)
 
     @Slot()
     def cancel_delete(self):
-        self.to_delete_path = None
+        self._diagrams_to_delete = []
+        self._confirm_mode = None
+        self._confirm_name_text = ""
+        self._confirm_count = 0
         self.confirmation_widget.setVisible(False)
-        self.new_btn.setEnabled(True)
-        self.delete_btn.setEnabled(True)
-        self.diagrams_list.setFocus()
 
     @Slot(object)
     def on_node_created(self, node):
@@ -1430,35 +1631,56 @@ class ProjectDiagramTab(QWidget):
         self.save_current_diagram()
 
     @Slot(QListWidgetItem)
-    def on_diagram_renamed(self, item):
+    def _prompt_rename_diagram(self, item):
+        if not item:
+            return
         old_path = item.data(Qt.UserRole)
         if not old_path or not os.path.exists(old_path):
             return
 
-        new_name = item.text()
-            
+        old_name = self._get_item_filename(item)
+        new_name, ok = QInputDialog.getText(
+            self,
+            tr("rename_diagram", "Rename Diagram"),
+            tr("diagram_name_prompt", "New diagram name:"),
+            QLineEdit.Normal,
+            old_name,
+        )
+        if not ok:
+            return
+
+        new_name = (new_name or "").strip()
+        if not new_name:
+            return
+        if not new_name.lower().endswith(".json"):
+            new_name += ".json"
+        if new_name == ".json":
+            return
+
         old_dir = os.path.dirname(old_path)
         new_path = os.path.join(old_dir, new_name)
+        if new_path == old_path:
+            return
 
-        if old_path != new_path:
-            # force .json extension
-            if not new_path.endswith('.json'):
-                new_path += '.json'
-                
-            try:
-                os.rename(old_path, new_path)
-                item.setData(Qt.UserRole, new_path)
-                if self.current_diagram_file == old_path:
-                    self.current_diagram_file = new_path
-                    
-                # Fix up name to include .json if it didn't
-                final_name = os.path.basename(new_path)
-                self.diagrams_list.blockSignals(True)
-                item.setText(final_name)
-                self.diagrams_list.blockSignals(False)
-                
-            except Exception as e:
-                self.diagrams_list.blockSignals(True)
-                item.setText(os.path.basename(old_path))
-                self.diagrams_list.blockSignals(False)
-                QMessageBox.critical(self, "Error", f"Could not rename diagram: {e}")
+        if os.path.exists(new_path):
+            QMessageBox.warning(self, "Warning", f"Diagram '{new_name}' already exists.")
+            return
+
+        try:
+            os.rename(old_path, new_path)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Could not rename diagram: {e}")
+            return
+
+        item.setData(Qt.UserRole, new_path)
+        item.setData(Qt.UserRole + 1, new_name)
+        if self.current_diagram_file == old_path:
+            self.current_diagram_file = new_path
+
+        row_widget = self.diagrams_list.itemWidget(item)
+        if row_widget is not None:
+            name_label = getattr(row_widget, "name_label", None) or row_widget.findChild(
+                QLabel, "diagram_name_label"
+            )
+            if name_label is not None:
+                name_label.setText(new_name)
