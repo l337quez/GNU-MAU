@@ -61,6 +61,10 @@ TRANSLATIONS = {
         "confirm_delete_selected_records": "Are you sure you want to delete {count} selected records?",
         "record_deleted_key": "Key '{key}' deleted.",
         "records_deleted_count": "{count} records deleted.",
+        "pin_info": "Pin record",
+        "unpin_info": "Unpin record",
+        "info_pinned_status": "Key '{key}' pinned.",
+        "info_unpinned_status": "Key '{key}' unpinned.",
         
         # Todo Tab
         "view_list": "List View",
@@ -205,6 +209,10 @@ TRANSLATIONS = {
         "confirm_delete_selected_records": "¿Estás seguro de eliminar {count} registros seleccionados?",
         "record_deleted_key": "Clave '{key}' eliminada.",
         "records_deleted_count": "{count} registros eliminados.",
+        "pin_info": "Fijar registro",
+        "unpin_info": "Desfijar registro",
+        "info_pinned_status": "Clave '{key}' fijada.",
+        "info_unpinned_status": "Clave '{key}' desfijada.",
         
         # Todo Tab
         "view_list": "Vista Lista",

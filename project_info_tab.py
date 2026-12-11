@@ -1,13 +1,55 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit, QHBoxLayout, QPushButton, QScrollArea, 
-                               QCompleter, QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QApplication, QFileDialog, QAbstractItemView, QCheckBox, QComboBox)
-from PySide6.QtCore import Slot, Qt, QSize
-from PySide6.QtGui import QIcon, QClipboard
+                               QCompleter, QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QApplication, QFileDialog, QAbstractItemView, QCheckBox, QComboBox,
+                               QStyledItemDelegate, QStyle)
+from PySide6.QtCore import Slot, Qt, QSize, QEvent, QRect, QTimer
+from PySide6.QtGui import QIcon, QClipboard, QColor
 import json, sys, os
 from bson.objectid import ObjectId
 from utils import (SECRET_MASK, VisibleCheckBox, format_project_header, get_fa_icon,
                    get_resource_path, make_relative_path, open_system_terminal,
                    open_browser, is_windows)
 from i18n import tr
+
+
+class _SortableInfoKeyItem(QTableWidgetItem):
+    """QTableWidgetItem que mantiene las filas fijadas siempre al inicio."""
+
+    def __init__(self, text: str, sort_order_getter):
+        super().__init__(text)
+        self._sort_order_getter = sort_order_getter
+
+    def __lt__(self, other):
+        if not isinstance(other, QTableWidgetItem):
+            return super().__lt__(other)
+        self_pinned = bool(self.data(Qt.UserRole + 2))
+        other_pinned = bool(other.data(Qt.UserRole + 2))
+        if self_pinned != other_pinned:
+            return self_pinned
+
+        order = self._sort_order_getter() if self._sort_order_getter else Qt.AscendingOrder
+        self_key = ((self.text() or "").casefold(), self.text() or "")
+        other_key = ((other.text() or "").casefold(), other.text() or "")
+        if order == Qt.DescendingOrder:
+            return self_key > other_key
+        return self_key < other_key
+
+
+class _PinnedInfoRowDelegate(QStyledItemDelegate):
+    """Pinta el acento azul de fila fijada sobre el fondo definido por QSS."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        is_pinned = bool(index.sibling(index.row(), 1).data(Qt.UserRole + 2))
+        if not is_pinned:
+            return
+
+        painter.save()
+        if not (option.state & QStyle.State_Selected):
+            painter.fillRect(option.rect, QColor(59, 130, 246, 22))
+        if index.column() == 0:
+            bar_rect = QRect(option.rect.x(), option.rect.y(), 3, option.rect.height())
+            painter.fillRect(bar_rect, QColor("#3b82f6"))
+        painter.restore()
 
 class ProjectInfoTab(QWidget):
     def __init__(self, main_window):
@@ -131,6 +173,7 @@ class ProjectInfoTab(QWidget):
         self.info_form_layout.addWidget(self.add_info_button)
         self.info_layout.addLayout(self.info_form_layout)
 
+        self._sort_order = Qt.AscendingOrder
         self.additional_info_table = QTableWidget(0, 4)
         self.additional_info_table.setHorizontalHeaderLabels(["", tr("table_key"), tr("table_value"), tr("table_actions")])
         header = self.additional_info_table.horizontalHeader()
@@ -142,9 +185,13 @@ class ProjectInfoTab(QWidget):
         self.additional_info_table.setAlternatingRowColors(True)
         self.additional_info_table.verticalHeader().setVisible(False)
         self.additional_info_table.setEditTriggers(QAbstractItemView.AllEditTriggers)
-        self.additional_info_table.setSortingEnabled(True)
+        self.additional_info_table.setSortingEnabled(False)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(1, Qt.AscendingOrder)
+        header.sectionClicked.connect(self._on_header_section_clicked)
+        self.additional_info_table.setItemDelegate(_PinnedInfoRowDelegate(self.additional_info_table))
         
-        self.additional_info_table.horizontalHeader().sortIndicatorChanged.connect(self.update_sort_indicator)
         self.additional_info_table.cellClicked.connect(self._on_table_cell_clicked)
         
         # Sort indicator shown by default on Key column
@@ -189,22 +236,55 @@ class ProjectInfoTab(QWidget):
         self.action_selector.blockSignals(False)
 
         for row in range(self.additional_info_table.rowCount()):
+            key_item = self.additional_info_table.item(row, 1)
             value_item = self.additional_info_table.item(row, 2)
             actions_widget = self.additional_info_table.cellWidget(row, 3)
-            if not actions_widget or not value_item:
+            if not actions_widget:
                 continue
-            revealed = bool(value_item.data(Qt.UserRole + 2))
+            pinned = bool(key_item.data(Qt.UserRole + 2)) if key_item else False
+            revealed = bool(value_item.data(Qt.UserRole + 2)) if value_item else False
             for btn in actions_widget.findChildren(QPushButton):
                 role = btn.property("mau_role")
-                if role == "copy":
+                if role == "pin":
+                    btn.setToolTip(tr("unpin_info") if pinned else tr("pin_info"))
+                elif role == "copy":
                     btn.setToolTip(tr("copy_tooltip"))
                 elif role == "reveal":
                     btn.setToolTip(tr("hide_secret") if revealed else tr("reveal_secret"))
 
+    def _get_sort_order(self):
+        return self._sort_order
+
+    @Slot(int)
+    def _on_header_section_clicked(self, logical_index):
+        header = self.additional_info_table.horizontalHeader()
+        if logical_index != 1:
+            header.setSortIndicator(1, self._sort_order)
+            self.update_sort_indicator(1, self._sort_order)
+            return
+
+        self._sort_order = (
+            Qt.DescendingOrder
+            if self._sort_order == Qt.AscendingOrder
+            else Qt.AscendingOrder
+        )
+        header.setSortIndicator(1, self._sort_order)
+        self.update_sort_indicator(1, self._sort_order)
+        self._sort_info_table()
+        self.search_info()
+
+    def _sort_info_table(self):
+        if self.confirmation_widget.isVisible():
+            self.cancel_deletion()
+        self.additional_info_table.sortItems(1, Qt.AscendingOrder)
+        header = self.additional_info_table.horizontalHeader()
+        header.setSortIndicator(1, self._sort_order)
+        self.update_sort_indicator(1, self._sort_order)
+        self._update_selection_controls()
+
     def update_project_info(self, name, description, info):
         self.update_project_name(name)
         self.cancel_deletion()
-        self.additional_info_table.setSortingEnabled(False)
         self.clear_table()
         info_dict = info if isinstance(info, dict) else {}
         for key, info_item in info_dict.items():
@@ -212,16 +292,17 @@ class ProjectInfoTab(QWidget):
             category = ""
             action = "none"
             is_secret = False
+            pinned = False
             if isinstance(info_item, dict):
                 category = info_item.get("category", "")
                 action = info_item.get("action")
                 if not action and info_item.get("terminal"):
                     action = "terminal"
                 is_secret = bool(info_item.get("is_secret", False))
-            self.add_info_item(key, value, action, category, is_secret=is_secret)
+                pinned = bool(info_item.get("pinned", False))
+            self.add_info_item(key, value, action, category, is_secret=is_secret, pinned=pinned)
         
-        self.additional_info_table.setSortingEnabled(True)
-        self.additional_info_table.sortItems(1, Qt.AscendingOrder)
+        self._sort_info_table()
         self._update_selection_controls()
 
     @Slot(int, Qt.SortOrder)
@@ -325,7 +406,113 @@ class ProjectInfoTab(QWidget):
             self.cancel_deletion()
         self._update_selection_controls()
 
-    def add_info_item(self, key, value, action=None, category="", is_secret=False):
+    def _apply_key_pin_style(self, key_item, pinned):
+        is_pinned = bool(pinned)
+        font = key_item.font()
+        font.setBold(is_pinned)
+        key_item.setFont(font)
+        key_item.setIcon(
+            get_fa_icon("thumbtack", color="#3b82f6", size=13) if is_pinned else QIcon()
+        )
+
+    def _update_pin_button(self, pin_btn, pinned):
+        is_pinned = bool(pinned)
+        if is_pinned:
+            color = "#3b82f6"
+        else:
+            is_dark = getattr(self.main_window, "_dark_theme", True)
+            color = "#94a3b8" if is_dark else "#64748b"
+        pin_btn.setIcon(get_fa_icon("thumbtack", color=color, size=14))
+        pin_btn.setToolTip(tr("unpin_info") if is_pinned else tr("pin_info"))
+
+    def _refresh_pin_buttons(self):
+        try:
+            row_count = self.additional_info_table.rowCount()
+        except RuntimeError:
+            return
+        for row in range(row_count):
+            key_item = self.additional_info_table.item(row, 1)
+            actions_widget = self.additional_info_table.cellWidget(row, 3)
+            if not key_item or not actions_widget:
+                continue
+            pinned = bool(key_item.data(Qt.UserRole + 2))
+            for btn in actions_widget.findChildren(QPushButton):
+                if btn.property("mau_role") == "pin":
+                    self._update_pin_button(btn, pinned)
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            self._refresh_pin_buttons()
+            QTimer.singleShot(0, self._refresh_pin_buttons)
+        super().changeEvent(event)
+
+    def _toggle_pin_row(self, key_item, pin_btn):
+        if key_item is None:
+            return
+        new_pinned = not bool(key_item.data(Qt.UserRole + 2))
+        key_item.setData(Qt.UserRole + 2, new_pinned)
+
+        if not hasattr(self.main_window, "current_project_info") or not isinstance(self.main_window.current_project_info, dict):
+            self.main_window.current_project_info = {}
+        info = self.main_window.current_project_info
+
+        display_key = key_item.text()
+        orig_key = key_item.data(Qt.UserRole)
+        if orig_key in info:
+            target_key = orig_key
+        elif display_key in info:
+            target_key = display_key
+        else:
+            target_key = display_key or orig_key
+
+        if target_key:
+            existing = info.get(target_key)
+            if isinstance(existing, dict):
+                existing["pinned"] = new_pinned
+            elif existing is not None:
+                info[target_key] = {
+                    "value": existing,
+                    "action": "none",
+                    "category": key_item.data(Qt.UserRole + 1) or "",
+                    "is_secret": False,
+                    "pinned": new_pinned,
+                }
+            else:
+                row = self.additional_info_table.row(key_item)
+                value_item = self.additional_info_table.item(row, 2) if row >= 0 else None
+                val = value_item.data(Qt.UserRole) if value_item is not None else ""
+                is_sec = bool(value_item.data(Qt.UserRole + 1)) if value_item is not None else False
+                info[target_key] = {
+                    "value": val,
+                    "action": "none",
+                    "category": key_item.data(Qt.UserRole + 1) or "",
+                    "is_secret": is_sec,
+                    "pinned": new_pinned,
+                }
+
+        if hasattr(self.main_window, "db") and getattr(self.main_window, "current_project_id", None) is not None:
+            p_id = self.main_window.current_project_id
+            if isinstance(p_id, str):
+                p_id = ObjectId(p_id)
+            self.main_window.db.projects.update_one(
+                {"_id": p_id},
+                {"$set": {"info": info}},
+            )
+
+        self._apply_key_pin_style(key_item, new_pinned)
+        self._update_pin_button(pin_btn, new_pinned)
+        self._sort_info_table()
+        self.search_info()
+        self.additional_info_table.viewport().update()
+
+        if hasattr(self.main_window, "statusBar"):
+            shown_key = display_key or str(orig_key or "")
+            status_key = "info_pinned_status" if new_pinned else "info_unpinned_status"
+            self.main_window.statusBar().showMessage(
+                tr(status_key).format(key=shown_key), 2500
+            )
+
+    def add_info_item(self, key, value, action=None, category="", is_secret=False, pinned=False):
         row_position = self.additional_info_table.rowCount()
         self.additional_info_table.insertRow(row_position)
 
@@ -334,10 +521,12 @@ class ProjectInfoTab(QWidget):
         self.additional_info_table.setItem(row_position, 0, select_item)
         self.additional_info_table.setCellWidget(row_position, 0, self._create_row_checkbox())
         
-        key_item = QTableWidgetItem(key)
+        key_item = _SortableInfoKeyItem(key, self._get_sort_order)
         key_item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsEditable)
         key_item.setData(Qt.UserRole, key)            # key original (para edición)
         key_item.setData(Qt.UserRole + 1, category)  # categoría asignada
+        key_item.setData(Qt.UserRole + 2, bool(pinned))
+        self._apply_key_pin_style(key_item, bool(pinned))
         self.additional_info_table.setItem(row_position, 1, key_item)
         
         value_item = QTableWidgetItem(SECRET_MASK if is_secret else value)
@@ -352,6 +541,18 @@ class ProjectInfoTab(QWidget):
         actions_layout.setContentsMargins(0, 0, 0, 0)
         actions_layout.setSpacing(1)
         actions_widget.setLayout(actions_layout)
+
+        pin_btn = QPushButton()
+        pin_btn.setProperty("mau_role", "pin")
+        pin_btn.setMaximumSize(24, 24)
+        pin_btn.setIconSize(QSize(14, 14))
+        pin_btn.setCursor(Qt.PointingHandCursor)
+        pin_btn.setFocusPolicy(Qt.NoFocus)
+        self._update_pin_button(pin_btn, bool(pinned))
+        pin_btn.clicked.connect(
+            lambda checked=False, item=key_item, btn=pin_btn: self._toggle_pin_row(item, btn)
+        )
+        actions_layout.addWidget(pin_btn)
 
         if is_secret:
             reveal_btn = QPushButton()
@@ -373,8 +574,8 @@ class ProjectInfoTab(QWidget):
         copy_button.setCursor(Qt.PointingHandCursor)
         copy_button.setToolTip(tr("copy_tooltip"))
         copy_button.clicked.connect(
-            lambda checked=False, k=key, item=value_item: self.copy_to_clipboard(
-                k, item.data(Qt.UserRole)
+            lambda checked=False, k_item=key_item, item=value_item: self.copy_to_clipboard(
+                k_item.text(), item.data(Qt.UserRole)
             )
         )
         actions_layout.addWidget(copy_button)
@@ -489,6 +690,7 @@ class ProjectInfoTab(QWidget):
         if key_item and value_item:
             old_key = key_item.data(Qt.UserRole)  # Get the original key before editing
             new_key = key_item.text()
+            pinned = bool(key_item.data(Qt.UserRole + 2))
             is_secret = bool(value_item.data(Qt.UserRole + 1))
             is_revealed = bool(value_item.data(Qt.UserRole + 2))
             if is_secret and not is_revealed:
@@ -499,7 +701,7 @@ class ProjectInfoTab(QWidget):
                 value_item.setData(Qt.UserRole, value)
 
             # Ensure that current_project_info exists
-            if not hasattr(self.main_window, 'current_project_info'):
+            if not hasattr(self.main_window, 'current_project_info') or not isinstance(self.main_window.current_project_info, dict):
                 self.main_window.current_project_info = {}
 
             if old_key != new_key:  # If the key has changed
@@ -508,38 +710,58 @@ class ProjectInfoTab(QWidget):
                     info_item = self.main_window.current_project_info.pop(old_key)
                     if isinstance(info_item, dict):
                         info_item["value"] = value
+                        info_item["pinned"] = pinned
                         self.main_window.current_project_info[new_key] = info_item
                     else:
                         self.main_window.current_project_info[new_key] = {
-                            "value": value, "action": "none", "is_secret": is_secret
+                            "value": value,
+                            "action": "none",
+                            "category": key_item.data(Qt.UserRole + 1) or "",
+                            "is_secret": is_secret,
+                            "pinned": pinned,
                         }
                 else:
                     self.main_window.current_project_info[new_key] = {
-                        "value": value, "action": "none", "is_secret": is_secret
+                        "value": value,
+                        "action": "none",
+                        "category": key_item.data(Qt.UserRole + 1) or "",
+                        "is_secret": is_secret,
+                        "pinned": pinned,
                     }
             else:
                 # Si el key no ha cambiado, solo actualiza el valor
                 info_item = self.main_window.current_project_info.get(new_key)
                 if isinstance(info_item, dict):
                     info_item["value"] = value
+                    info_item["pinned"] = pinned
                 else:
                     self.main_window.current_project_info[new_key] = {
-                        "value": value, "action": "none", "is_secret": is_secret
+                        "value": value,
+                        "action": "none",
+                        "category": key_item.data(Qt.UserRole + 1) or "",
+                        "is_secret": is_secret,
+                        "pinned": pinned,
                     }
 
-            projects_collection = self.main_window.db.projects
-            p_id = self.main_window.current_project_id
-            if isinstance(p_id, str): p_id = ObjectId(p_id)
+            if hasattr(self.main_window, "db") and getattr(self.main_window, "current_project_id", None) is not None:
+                projects_collection = self.main_window.db.projects
+                p_id = self.main_window.current_project_id
+                if isinstance(p_id, str):
+                    p_id = ObjectId(p_id)
 
-            projects_collection.update_one(
-                {"_id": p_id},
-                {"$set": {
-                    "info": self.main_window.current_project_info
-                }}
-            )
+                projects_collection.update_one(
+                    {"_id": p_id},
+                    {"$set": {
+                        "info": self.main_window.current_project_info
+                    }}
+                )
 
             key_item.setData(Qt.UserRole, new_key)
-            self.main_window.statusBar().showMessage(f"Key '{new_key}' saved successfully!", 2000)
+            if old_key != new_key:
+                self._sort_info_table()
+                self.search_info()
+            if hasattr(self.main_window, "statusBar"):
+                self.main_window.statusBar().showMessage(f"Key '{new_key}' saved successfully!", 2000)
 
     @Slot()
     def enable_editing(self):
@@ -634,24 +856,28 @@ class ProjectInfoTab(QWidget):
             idx = self.action_selector.currentIndex()
             action_type = [None, "terminal", "browser"][idx]
             
-            info_data = {"value": value, "action": action_type, "category": ""}
+            info_data = {"value": value, "action": action_type, "category": "", "pinned": False}
+            if not hasattr(self.main_window, "current_project_info") or not isinstance(self.main_window.current_project_info, dict):
+                self.main_window.current_project_info = {}
             self.main_window.current_project_info[name] = info_data
             
-            self.additional_info_table.setSortingEnabled(False)
-            self.add_info_item(name, value, action_type, "")
-            self.additional_info_table.setSortingEnabled(True)
+            self.add_info_item(name, value, action_type, "", pinned=False)
+            self._sort_info_table()
+            self.search_info()
             self._update_selection_controls()
 
-            projects_collection = self.main_window.db.projects
-            p_id = self.main_window.current_project_id
-            if isinstance(p_id, str): p_id = ObjectId(p_id)
+            if hasattr(self.main_window, "db") and getattr(self.main_window, "current_project_id", None) is not None:
+                projects_collection = self.main_window.db.projects
+                p_id = self.main_window.current_project_id
+                if isinstance(p_id, str):
+                    p_id = ObjectId(p_id)
 
-            projects_collection.update_one(
-                {"_id": p_id},
-                {"$set": {
-                    "info": self.main_window.current_project_info
-                }}
-            )
+                projects_collection.update_one(
+                    {"_id": p_id},
+                    {"$set": {
+                        "info": self.main_window.current_project_info
+                    }}
+                )
 
             self.info_name_input.clear()
             self.info_value_input.clear()

@@ -247,11 +247,15 @@ class ProjectTab(QWidget):
         category = self.category_selector.currentText().strip()
         is_secret = self.secret_checkbox.isChecked()
 
+        existing = self.main_window.current_project_info.get(name)
+        existing_pinned = bool(existing.get("pinned", False)) if isinstance(existing, dict) else False
+
         info_data = {
             "value": value,
             "action": action_type,
             "category": category,
             "is_secret": is_secret,
+            "pinned": existing_pinned,
         }
         self.main_window.current_project_info[name] = info_data
         self.add_info_item(name, value, action_type, is_secret=is_secret)
