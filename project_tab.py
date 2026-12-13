@@ -4,12 +4,14 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit, QTextEdi
                                QListWidgetItem, QHBoxLayout, QFileDialog, QTableWidget, QTableWidgetItem,
                                QHeaderView, QCompleter, QApplication, QCheckBox, QComboBox,
                                QAbstractItemView)
-from PySide6.QtCore import Slot, Qt, QStringListModel, QSize
+from PySide6.QtCore import Slot, Qt, QStringListModel, QSize, QEvent, QTimer
 import json
 from PySide6.QtGui import QIcon, QClipboard, QPixmap, QMovie, QPainter
 from bson.objectid import ObjectId
 from utils import (SECRET_MASK, get_fa_icon, get_resource_path, make_relative_path,
-                   open_system_terminal, open_browser)
+                   open_system_terminal, open_browser, is_widget_dark,
+                   create_table_action_button, create_table_actions_container,
+                   style_table_action_button, refresh_table_action_buttons)
 from i18n import tr
 
 # Tamaño cuadrado uniforme del botón de preview y de su lienzo de icono.
@@ -176,7 +178,11 @@ class ProjectTab(QWidget):
         # ── Table ────────────────────────────────────────────────────────────
         self.additional_info_table = QTableWidget(0, 3)
         self.additional_info_table.setHorizontalHeaderLabels([tr("table_key"), tr("table_value"), tr("table_actions")])
-        self.additional_info_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        header = self.additional_info_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.additional_info_table.setColumnWidth(2, 110)
         self.additional_info_table.setAlternatingRowColors(True)
         self.additional_info_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.additional_info_table.verticalHeader().setVisible(False)
@@ -460,59 +466,52 @@ class ProjectTab(QWidget):
         value_item.setData(Qt.UserRole + 2, False)
         self.additional_info_table.setItem(row_position, 1, value_item)
 
-        actions_widget = QWidget()
-        actions_layout = QHBoxLayout()
-        actions_layout.setContentsMargins(0, 0, 0, 0)
-        actions_layout.setSpacing(2)
-        actions_widget.setLayout(actions_layout)
+        is_dark = is_widget_dark(self)
+        buttons = []
 
         if is_secret:
-            reveal_btn = QPushButton()
-            reveal_btn.setProperty("mau_role", "reveal")
-            reveal_btn.setIcon(get_fa_icon("eye", color="#9cdcfe", size=14))
-            reveal_btn.setIconSize(QSize(14, 14))
-            reveal_btn.setMaximumSize(24, 24)
-            reveal_btn.setCursor(Qt.PointingHandCursor)
-            reveal_btn.setToolTip(tr("reveal_secret"))
+            reveal_btn = create_table_action_button(
+                "reveal",
+                tr("reveal_secret"),
+                active=False,
+                is_dark=is_dark,
+            )
             reveal_btn.clicked.connect(
                 lambda checked=False, item=value_item, btn=reveal_btn: self._toggle_secret_row(item, btn)
             )
-            actions_layout.addWidget(reveal_btn)
+            buttons.append(reveal_btn)
 
-        copy_button = QPushButton()
-        copy_button.setProperty("mau_role", "copy")
-        copy_button.setIcon(QIcon(get_resource_path("assets/icons/icon_copy.png")))
-        copy_button.setMaximumSize(24, 24)
-        copy_button.setCursor(Qt.PointingHandCursor)
-        copy_button.setToolTip(tr("copy_tooltip"))
-        copy_button.clicked.connect(
-            lambda checked=False, k=key, item=value_item: self.copy_to_clipboard(
+        copy_button = create_table_action_button(
+            "copy",
+            tr("copy_tooltip"),
+            is_dark=is_dark,
+            on_click=lambda checked=False, k=key, item=value_item: self.copy_to_clipboard(
                 item.data(Qt.UserRole), k
-            )
+            ),
         )
-        actions_layout.addWidget(copy_button)
+        buttons.append(copy_button)
 
         if action == "terminal":
-            term_btn = QPushButton()
-            term_btn.setIcon(QIcon(get_resource_path("assets/icons/terminal.png")))
-            if not os.path.exists(get_resource_path("assets/icons/terminal.png")):
-                term_btn.setText(">_")
-            term_btn.setMaximumSize(24, 24)
-            term_btn.setToolTip("Run in Terminal")
-            term_btn.clicked.connect(lambda checked=False, v=value: open_system_terminal(v))
-            actions_layout.addWidget(term_btn)
+            term_btn = create_table_action_button(
+                "terminal",
+                tr("action_terminal"),
+                is_dark=is_dark,
+                on_click=lambda checked=False, v=value: open_system_terminal(v),
+            )
+            buttons.append(term_btn)
 
         elif action == "browser":
-            web_btn = QPushButton()
-            web_btn.setIcon(QIcon(get_resource_path("assets/icons/browser.png")))
-            if not os.path.exists(get_resource_path("assets/icons/browser.png")):
-                web_btn.setIcon(get_fa_icon("globe", color="#9cdcfe", size=14))
-            web_btn.setMaximumSize(24, 24)
-            web_btn.setToolTip("Open in Browser")
-            web_btn.clicked.connect(lambda checked=False, v=value: open_browser(v))
-            actions_layout.addWidget(web_btn)
+            web_btn = create_table_action_button(
+                "browser",
+                tr("action_browser"),
+                is_dark=is_dark,
+                on_click=lambda checked=False, v=value: open_browser(v),
+            )
+            buttons.append(web_btn)
 
-        self.additional_info_table.setCellWidget(row_position, 2, actions_widget)
+        self.additional_info_table.setCellWidget(
+            row_position, 2, create_table_actions_container(buttons)
+        )
 
     def _toggle_secret_row(self, value_item, reveal_btn):
         """Muestra u oculta el valor real de una fila secreta."""
@@ -525,13 +524,15 @@ class ProjectTab(QWidget):
         if is_revealed:
             value_item.setText(SECRET_MASK)
             value_item.setData(Qt.UserRole + 2, False)
-            reveal_btn.setIcon(get_fa_icon("eye", color="#9cdcfe", size=14))
             reveal_btn.setToolTip(tr("reveal_secret"))
         else:
             value_item.setText(real_value)
             value_item.setData(Qt.UserRole + 2, True)
-            reveal_btn.setIcon(get_fa_icon("eye-slash", color="#9cdcfe", size=14))
             reveal_btn.setToolTip(tr("hide_secret"))
+
+        style_table_action_button(
+            reveal_btn, "reveal", active=not is_revealed, is_dark=is_widget_dark(self)
+        )
 
     @Slot()
     def copy_to_clipboard(self, text, key=None):
@@ -583,3 +584,16 @@ class ProjectTab(QWidget):
                     btn.setToolTip(tr("copy_tooltip"))
                 elif role == "reveal":
                     btn.setToolTip(tr("hide_secret") if revealed else tr("reveal_secret"))
+                elif role == "terminal":
+                    btn.setToolTip(tr("action_terminal"))
+                elif role == "browser":
+                    btn.setToolTip(tr("action_browser"))
+
+    def _refresh_action_buttons(self):
+        refresh_table_action_buttons(self.additional_info_table, 2, self)
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            self._refresh_action_buttons()
+            QTimer.singleShot(0, self._refresh_action_buttons)
+        super().changeEvent(event)

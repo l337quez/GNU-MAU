@@ -4,9 +4,17 @@ import html
 import json
 from PySide6.QtCore import Qt, QSize, QRectF
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QTextBlockFormat, QPainter, QPainterPath, QPen, QColor, QPalette
-from PySide6.QtWidgets import QCheckBox
+from PySide6.QtWidgets import QCheckBox, QWidget, QHBoxLayout, QPushButton, QApplication
 
 SECRET_MASK = "••••••••••••"
+ACTION_ICON_MAP: dict[str, str] = {
+    "pin": "thumbtack",
+    "reveal": "eye",
+    "copy": "copy",
+    "save": "floppy-disk",
+    "terminal": "terminal",
+    "browser": "globe",
+}
 
 # Optional dotenv import so the app can start even if python-dotenv
 # is not yet installed in the active environment.
@@ -129,6 +137,134 @@ def get_fa_icon(name, color="#888888", size=20):
     except Exception as e:
         print(f"Error cargando icono Font Awesome {name}: {e}")
         return QIcon()
+
+
+def is_widget_dark(widget: QWidget | None = None) -> bool:
+    """Detecta si el widget pertenece a un tema oscuro."""
+    if widget is not None:
+        win = widget.window()
+        if isinstance(getattr(widget, "_dark_theme", None), bool):
+            return widget._dark_theme
+        if win is not None and isinstance(getattr(win, "_dark_theme", None), bool):
+            return win._dark_theme
+        if win is not None:
+            color = win.palette().window().color()
+            return (0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()) < 128
+
+    app = QApplication.instance()
+    if app is not None:
+        color = app.palette().window().color()
+        return (0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()) < 128
+    return True
+
+
+def style_table_action_button(
+    btn: QPushButton,
+    role: str,
+    *,
+    active: bool = False,
+    is_dark: bool | None = None,
+) -> QPushButton:
+    """Aplica icono Font Awesome, tamaño fijo 24x24 y QSS uniforme al botón de acción."""
+    is_active = bool(active)
+    btn.setProperty("mau_role", role)
+    btn.setProperty("mau_active", is_active)
+    btn.setFixedSize(24, 24)
+    btn.setIconSize(QSize(14, 14))
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setFocusPolicy(Qt.NoFocus)
+    btn.setText("")
+
+    if is_dark is None:
+        is_dark = is_widget_dark(btn)
+
+    icon_name = "eye-slash" if role == "reveal" and is_active else ACTION_ICON_MAP[role]
+    if is_active and role in ("pin", "reveal"):
+        color = "#3b82f6"
+    else:
+        color = "#94a3b8" if is_dark else "#64748b"
+
+    btn.setIcon(get_fa_icon(icon_name, color=color, size=14))
+
+    hover_bg = "rgba(255, 255, 255, 0.10)" if is_dark else "rgba(15, 23, 42, 0.08)"
+    pressed_bg = "rgba(255, 255, 255, 0.16)" if is_dark else "rgba(15, 23, 42, 0.14)"
+    btn.setStyleSheet(
+        f"""
+        QPushButton {{
+            background-color: transparent;
+            border: none;
+            border-radius: 5px;
+            padding: 0px;
+            margin: 0px;
+            min-width: 24px;
+            max-width: 24px;
+            min-height: 24px;
+            max-height: 24px;
+        }}
+        QPushButton:hover {{
+            background-color: {hover_bg};
+            border: none;
+        }}
+        QPushButton:pressed {{
+            background-color: {pressed_bg};
+            border: none;
+            padding: 0px;
+        }}
+        """
+    )
+    return btn
+
+
+def create_table_action_button(
+    role: str,
+    tooltip: str = "",
+    *,
+    active: bool = False,
+    is_dark: bool | None = None,
+    on_click=None,
+) -> QPushButton:
+    """Crea un botón de acción de tabla ya estilizado y opcionalmente conectado."""
+    btn = QPushButton()
+    style_table_action_button(btn, role, active=active, is_dark=is_dark)
+    if tooltip:
+        btn.setToolTip(tooltip)
+    if on_click is not None:
+        btn.clicked.connect(on_click)
+    return btn
+
+
+def create_table_actions_container(buttons: list[QPushButton], spacing: int = 4) -> QWidget:
+    """Contenedor transparente centrado horizontalmente para los botones de acciones."""
+    container = QWidget()
+    container.setStyleSheet("background: transparent;")
+    container.setAttribute(Qt.WA_TranslucentBackground, True)
+    layout = QHBoxLayout(container)
+    layout.setContentsMargins(4, 0, 4, 0)
+    layout.setSpacing(spacing)
+    layout.addStretch(1)
+    for btn in buttons:
+        layout.addWidget(btn, 0, Qt.AlignVCenter)
+    layout.addStretch(1)
+    return container
+
+
+def refresh_table_action_buttons(table, actions_col: int, widget_ref: QWidget | None = None) -> None:
+    """Re-estiliza todos los botones de acción en una columna tras un cambio de tema."""
+    try:
+        row_count = table.rowCount()
+    except RuntimeError:
+        return
+
+    is_dark = is_widget_dark(widget_ref if widget_ref is not None else table)
+    for row in range(row_count):
+        actions_widget = table.cellWidget(row, actions_col)
+        if not actions_widget:
+            continue
+        for btn in actions_widget.findChildren(QPushButton):
+            role = btn.property("mau_role")
+            if role in ACTION_ICON_MAP:
+                active = bool(btn.property("mau_active"))
+                style_table_action_button(btn, role, active=active, is_dark=is_dark)
 
 
 def get_data_dir(folder_name=None):
