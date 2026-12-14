@@ -947,11 +947,14 @@ class MainWindow(QMainWindow):
         stylesheet = get_theme_stylesheet(theme_name)
         if stylesheet is None:
             return False
-        self.setStyleSheet(stylesheet)
         self._dark_theme = is_dark_theme(theme_name)
+        self.setStyleSheet(stylesheet)
         # Re-pintar iconos/colores del sidebar según el tema (blanco en oscuro, gris en claro)
         if hasattr(self, "settings_btn") and hasattr(self, "dock_widget"):
             self._apply_sidebar_orientation()
+        if hasattr(self, "project_diagram_tab") and hasattr(self.project_diagram_tab, "scene"):
+            self.project_diagram_tab.scene.update()
+            self.project_diagram_tab.view.viewport().update()
         return True
 
     def _icon_fg(self):
@@ -1115,6 +1118,11 @@ class MainWindow(QMainWindow):
                     self.project_todo_tab.load_todos()
             except Exception as e:
                 print(f"Error recargando todos en cambio de tab: {e}")
+        elif index == 4 and hasattr(self, "project_diagram_tab") and self.current_project_id:
+            try:
+                self.project_diagram_tab.load_diagrams_from_dir()
+            except Exception as e:
+                print(f"Error recargando diagramas en cambio de tab: {e}")
 
     @Slot()
     def display_project_info(self, item):

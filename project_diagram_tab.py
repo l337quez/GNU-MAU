@@ -2,12 +2,15 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
                                QLineEdit, QListWidget, QListWidgetItem, 
                                QMessageBox, QSplitter, QInputDialog, QLabel, QDialog,
                                QDialogButtonBox, QMenu, QCompleter, QComboBox, QFileDialog,
-                               QSizePolicy)
-from PySide6.QtCore import Qt, Slot, QByteArray, QObject, QEvent
+                               QSizePolicy, QApplication)
+from PySide6.QtCore import Qt, Slot, QByteArray, QObject, QEvent, QTimer
 import os
 import json
-from utils import VisibleCheckBox, format_project_header, get_fa_icon
+from utils import VisibleCheckBox, format_project_header, get_fa_icon, is_widget_dark
 from i18n import tr
+from mindmap_builder import (
+    MINDMAP_BRANCH_COLORS, MINDMAP_ROOT_COLOR, compute_mindmap_node_size
+)
 
 from qtpynodeeditor import (FlowScene, FlowView, DataModelRegistry, 
                             NodeDataModel, PortType, NodeDataType,
@@ -130,8 +133,12 @@ def _debug_flow_scene_setstate(self, data):
         if model:
             node = self.create_node(model)
             node.graphics_object.setPos(QPointF(node_data["position"]["x"], node_data["position"]["y"]))
-            if hasattr(model, 'restore'):
-                model.restore(node_data.get("model_data", {}))
+            target_model = node.model
+            if hasattr(target_model, 'restore'):
+                target_model.restore(node_data.get("model_data", {}))
+            node.geometry.recalculate_size()
+            node.graphics_object.set_geometry_changed()
+            node.graphics_object.update()
             node_map[node_data["id"]] = node
             
     # Restore connections
@@ -181,6 +188,16 @@ FlowScene.__setstate__ = _debug_flow_scene_setstate
 _original_port_scene_position = NodeGeometry.port_scene_position
 
 def _patched_port_scene_position(self, port_type, index, t=None):
+    if self._model.name == "MindMapNode":
+        if t is None:
+            from qtpy.QtGui import QTransform
+            t = QTransform()
+        w, h = self.width, self.height
+        if port_type == PortType.input:
+            result = QPointF(0, h / 2) if index == 0 else QPointF(w, h / 2)
+        else:
+            result = QPointF(w, h / 2) if index == 0 else QPointF(0, h / 2)
+        return t.map(result)
     if self._model.name == "DiamondNode":
         if t is None:
             from qtpy.QtGui import QTransform
@@ -293,7 +310,12 @@ def _patched_draw_normal_line(painter, connection, style):
     
     # Get configuration from output port
     out_node = connection.get_node(PortType.output)
+    in_node = connection.get_node(PortType.input)
     out_port_index = connection.get_port_index(PortType.output)
+    is_mindmap_conn = bool(
+        (out_node and getattr(out_node.model, "name", "") == "MindMapNode")
+        or (in_node and getattr(in_node.model, "name", "") == "MindMapNode")
+    )
     line_style = Qt.SolidLine
     if out_node and hasattr(out_node.model, '_port_config'):
         config = out_node.model._port_config.get(PortType.output, {}).get(out_port_index, {})
@@ -302,29 +324,50 @@ def _patched_draw_normal_line(painter, connection, style):
         elif style_name == 'dotted': line_style = Qt.DotLine
 
     normal_color = style.get_normal_color()
-    if style.use_data_defined_colors:
+    if is_mindmap_conn:
+        branch_hex = None
+        if in_node and getattr(in_node.model, "name", "") == "MindMapNode":
+            branch_hex = getattr(in_node.model, "_color", None)
+        if not branch_hex and out_node and getattr(out_node.model, "name", "") == "MindMapNode":
+            branch_hex = getattr(out_node.model, "_color", None)
+        if branch_hex:
+            normal_color = QColor(branch_hex)
+    elif style.use_data_defined_colors:
         normal_color = style.get_normal_color(connection.data_type(PortType.output).id)
     
     geom = connection.geometry
     p = QPen(normal_color)
-    p.setWidthF(style.line_width)
+    p.setWidthF(2.4 if is_mindmap_conn else style.line_width)
     p.setStyle(line_style)
+    p.setCapStyle(Qt.RoundCap)
     
     if connection.graphics_object.isSelected():
         p.setColor(style.selected_color)
+        if is_mindmap_conn:
+            p.setWidthF(3.2)
         
     painter.setPen(p)
     painter.setBrush(Qt.NoBrush)
     
     # Cubic path
     source, sink = geom.source, geom.sink
-    c1, c2 = geom.points_c1_c2()
-    path = QPolygonF() # Simplified for direct line segments if needed, but let's use QPainterPath
+    if is_mindmap_conn:
+        dx = max(18.0, abs(sink.x() - source.x()) * 0.48)
+        if sink.x() >= source.x():
+            c1 = QPointF(source.x() + dx, source.y())
+            c2 = QPointF(sink.x() - dx, sink.y())
+        else:
+            c1 = QPointF(source.x() - dx, source.y())
+            c2 = QPointF(sink.x() + dx, sink.y())
+    else:
+        c1, c2 = geom.points_c1_c2()
     from qtpy.QtGui import QPainterPath
     cubic = QPainterPath(source)
     cubic.cubicTo(c1, c2, sink)
     painter.drawPath(cubic)
 
+import qtpynodeeditor.connection_painter as _cp_mod
+_cp_mod.draw_normal_line = _patched_draw_normal_line
 ConnectionPainter.draw_normal_line = staticmethod(_patched_draw_normal_line)
 
 _original_paint = NodePainter.paint
@@ -416,6 +459,79 @@ def _patched_paint(painter, node, scene, node_style, connection_style):
         painter.drawText(rect, Qt.AlignCenter, getattr(model, '_name', 'Start'))
         
         # Draw connection points
+        NodePainter.draw_connection_points(painter, geom, node.state, model, scene, node_style, connection_style)
+        NodePainter.draw_filled_connection_points(painter, geom, node.state, model, node_style, connection_style)
+        return
+
+    if model.name == "MindMapNode":
+        from qtpy.QtGui import QTextOption, QPainterPath
+        width, height = geom.size.width(), geom.size.height()
+        rect = QRectF(0, 0, width, height)
+        level = int(getattr(model, "_level", 1))
+        branch_hex = getattr(model, "_color", MINDMAP_ROOT_COLOR if level == 0 else "#10b981") or MINDMAP_ROOT_COLOR
+        branch_color = QColor(branch_hex)
+
+        views = scene.views() if scene is not None else []
+        is_dark = is_widget_dark(views[0]) if views else is_widget_dark(None)
+
+        is_selected = node.graphics_object.isSelected()
+        radius = 14.0 if level == 0 else (10.0 if level == 1 else 8.0)
+
+        # Subtle drop shadow
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 55 if is_dark else 20))
+        painter.drawRoundedRect(rect.adjusted(0, 2, 0, 2), radius, radius)
+
+        if level == 0:
+            bg = branch_color
+            border_color = QColor("#fbbf24") if is_selected else branch_color.darker(115)
+            border_w = 2.6 if is_selected else 1.5
+            text_color = QColor("#ffffff")
+        elif level == 1:
+            bg = QColor("#262b36") if is_dark else QColor("#ffffff")
+            border_color = QColor("#f59e0b") if is_selected else branch_color
+            border_w = 2.4 if is_selected else 1.8
+            text_color = QColor("#f3f4f6") if is_dark else QColor("#0f172a")
+        else:
+            bg = QColor("#1f242d") if is_dark else QColor("#f8fafc")
+            subtle_border = QColor(branch_color)
+            subtle_border.setAlpha(185)
+            border_color = QColor("#f59e0b") if is_selected else subtle_border
+            border_w = 2.2 if is_selected else 1.4
+            text_color = QColor("#e2e8f0") if is_dark else QColor("#1e293b")
+
+        painter.setBrush(bg)
+        painter.setPen(QPen(border_color, border_w))
+        painter.drawRoundedRect(rect, radius, radius)
+
+        if level >= 1:
+            clip_path = QPainterPath()
+            clip_path.addRoundedRect(rect, radius, radius)
+            painter.save()
+            painter.setClipPath(clip_path)
+            tint = QColor(branch_color)
+            tint.setAlpha(28 if is_dark else 16)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(tint)
+            painter.drawRect(rect)
+            if level == 1:
+                painter.setBrush(branch_color)
+                painter.drawRect(QRectF(0, 0, 5.0, height))
+            painter.restore()
+
+        font = painter.font()
+        font.setFamily("Segoe UI")
+        font.setPixelSize(14 if level == 0 else (12 if level == 1 else 11))
+        font.setBold(level <= 1)
+        painter.setFont(font)
+        painter.setPen(text_color)
+
+        pad_left = 14 if level == 1 else 10
+        text_rect = rect.adjusted(pad_left, 6, -10, -6)
+        opt = QTextOption(Qt.AlignCenter)
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        painter.drawText(text_rect, getattr(model, "_text", "Idea"), opt)
+
         NodePainter.draw_connection_points(painter, geom, node.state, model, scene, node_style, connection_style)
         NodePainter.draw_filled_connection_points(painter, geom, node.state, model, node_style, connection_style)
         return
@@ -912,6 +1028,74 @@ class ArchitectureNodeModel(NodeDataModel):
     port_out_connection_policy = ConnectionPolicy.many
 
 
+class MindMapNodeModel(NodeDataModel):
+    name = "MindMapNode"
+    caption = "Idea / Branch"
+    caption_visible = False
+    port_caption_visible = False
+
+    num_ports = {
+        PortType.input: 2,
+        PortType.output: 2,
+    }
+
+    data_type = {
+        PortType.input: {0: NodeDataType(id="Any", name=""), 1: NodeDataType(id="Any", name="")},
+        PortType.output: {0: NodeDataType(id="Any", name=""), 1: NodeDataType(id="Any", name="")},
+    }
+
+    port_in_connection_policy = ConnectionPolicy.many
+    port_out_connection_policy = ConnectionPolicy.many
+
+    def __init__(self, **kwargs):
+        style = kwargs.get('style')
+        parent = kwargs.get('parent')
+        NodeDataModel.__init__(self, style=style, parent=parent)
+        self._text = "Idea"
+        self._level = 1
+        self._color = MINDMAP_BRANCH_COLORS[0]
+        self._widget = QWidget()
+        self._widget.setStyleSheet("background: transparent;")
+        w, h = compute_mindmap_node_size(self._text, self._level)
+        self._widget.resize(w, h)
+        self._widget.setMinimumSize(110, 36)
+        self._port_config = {PortType.input: {}, PortType.output: {}}
+
+    def embedded_widget(self):
+        return self._widget
+
+    def resizable(self):
+        return True
+
+    def save(self) -> dict:
+        serializable_config = {}
+        for pt, configs in self._port_config.items():
+            serializable_config[str(pt)] = configs
+        return {
+            'text': self._text,
+            'level': self._level,
+            'color': self._color,
+            'w': self._widget.width(),
+            'h': self._widget.height(),
+            'port_config': serializable_config,
+        }
+
+    def restore(self, state: dict):
+        self._text = state.get('text', "Idea")
+        self._level = int(state.get('level', 1))
+        default_color = MINDMAP_ROOT_COLOR if self._level == 0 else MINDMAP_BRANCH_COLORS[0]
+        self._color = state.get('color', default_color) or default_color
+        default_w, default_h = compute_mindmap_node_size(self._text, self._level)
+        w = int(state.get('w', default_w))
+        h = int(state.get('h', default_h))
+        self._widget.resize(w, h)
+
+        config = state.get('port_config', {})
+        self._port_config = {PortType.input: {}, PortType.output: {}}
+        for pt_str, configs in config.items():
+            pt = PortType.input if "input" in pt_str else PortType.output
+            self._port_config[pt] = {int(k): v for k, v in configs.items()}
+
 
 # --- Main Tab Widget ---
 
@@ -929,7 +1113,9 @@ class NewDiagramDialog(QDialog):
 
         layout.addWidget(QLabel("Diagram Type:"))
         self.type_combo = QComboBox()
-        self.type_combo.addItems(["Advanced Architecture", "Basic Flowchart"])
+        self.type_combo.addItem("Advanced Architecture", "Advanced Architecture")
+        self.type_combo.addItem("Basic Flowchart", "Basic Flowchart")
+        self.type_combo.addItem(tr("diagram_type_mindmap", "Mind Map"), "Mind Map")
         layout.addWidget(self.type_combo)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, Qt.Horizontal, self)
@@ -938,7 +1124,7 @@ class NewDiagramDialog(QDialog):
         layout.addWidget(self.buttons)
 
     def get_data(self):
-        return self.name_input.text(), self.type_combo.currentText()
+        return self.name_input.text(), (self.type_combo.currentData() or self.type_combo.currentText())
 
 
 class ProjectDiagramTab(QWidget):
@@ -1094,11 +1280,13 @@ class ProjectDiagramTab(QWidget):
         self.editor_layout.addLayout(self.toolbar)
 
         # Initialize Node Editor
+        self._current_diagram_type = "Advanced Architecture"
         self.registry = self.register_models()
         self.scene = FlowScene(registry=self.registry)
         self.scene.node_context_menu.connect(self.show_node_context_menu)
         self.scene.node_created.connect(self.on_node_created)
         self.view = FlowView(self.scene)
+        self.view.viewport().installEventFilter(self)
         self.editor_layout.addWidget(self.view)
 
         # Splitter
@@ -1119,6 +1307,7 @@ class ProjectDiagramTab(QWidget):
         registry.register_model(DatabaseNodeModel, "Architecture")
         registry.register_model(DatabaseTableNodeModel, "Database")
         registry.register_model(ArchitectureNodeModel, "Architecture")
+        registry.register_model(MindMapNodeModel, "Mind Map")
         return registry
 
     def register_basic_models(self):
@@ -1127,6 +1316,12 @@ class ProjectDiagramTab(QWidget):
         registry.register_model(DiamondNodeModel, "Flowchart")
         registry.register_model(CircleNodeModel, "Flowchart")
         registry.register_model(TextNodeModel, "Flowchart")
+        return registry
+
+    def register_mindmap_models(self):
+        registry = DataModelRegistry()
+        registry.register_model(MindMapNodeModel, "Mind Map")
+        registry.register_model(GroupNodeModel, "Groups")
         return registry
 
     def keyPressEvent(self, event):
@@ -1386,10 +1581,13 @@ class ProjectDiagramTab(QWidget):
                     data = json.load(f)
                 
                 diagram_type = data.get("type", "Advanced Architecture")
-                
+                self._current_diagram_type = diagram_type
+
                 # Load models based on diagram type
                 if diagram_type == "Basic Flowchart":
                     self.registry = self.register_basic_models()
+                elif diagram_type == "Mind Map":
+                    self.registry = self.register_mindmap_models()
                 else:
                     self.registry = self.register_models()
                 
@@ -1411,7 +1609,10 @@ class ProjectDiagramTab(QWidget):
                 for n in self.scene.nodes.values():
                     if n.model.name == "GroupNode":
                         n.graphics_object.setZValue(-10)
-                
+
+                if self.scene.nodes:
+                    QTimer.singleShot(0, self.center_view)
+
                 self.center_btn.setVisible(True)
                 self.clear_btn.setVisible(True)
 
@@ -1424,6 +1625,7 @@ class ProjectDiagramTab(QWidget):
         if self.current_diagram_file:
             try:
                 data = self.scene.__getstate__()
+                data["type"] = getattr(self, "_current_diagram_type", "Advanced Architecture")
                 with open(self.current_diagram_file, 'w', encoding='utf-8') as f:
                     json.dump(data, f, indent=4)
             except Exception as e:
@@ -1434,7 +1636,11 @@ class ProjectDiagramTab(QWidget):
         self.scene.clear_scene()
 
     def center_view(self):
-        # Center scene at origin
+        if hasattr(self, "scene") and self.scene.nodes:
+            rect = self.scene.itemsBoundingRect()
+            if not rect.isNull():
+                self.view.centerOn(rect.center())
+                return
         self.view.centerOn(0, 0)
 
     @Slot()
@@ -1516,6 +1722,12 @@ class ProjectDiagramTab(QWidget):
                 self.main_window.statusBar().showMessage(msg, 2500)
 
     def eventFilter(self, source, event):
+        if hasattr(self, "view") and source is self.view.viewport() and event.type() == QEvent.MouseButtonDblClick:
+            scene_pos = self.view.mapToScene(event.pos())
+            for node in reversed(list(self.scene.nodes.values())):
+                if node.model.name == "MindMapNode" and node.graphics_object.sceneBoundingRect().contains(scene_pos):
+                    self.edit_mindmap_node(node.model, node)
+                    return True
         if source is self.diagrams_list and event.type() == QEvent.KeyPress:
             if event.key() == Qt.Key_Delete:
                 checked_items = self._get_checked_items(visible_only=True)
@@ -1540,6 +1752,106 @@ class ProjectDiagramTab(QWidget):
     def on_node_created(self, node):
         if node.model.name == "GroupNode":
             node.graphics_object.setZValue(-10)
+        elif node.model.name == "MindMapNode" and len(self.scene.nodes) == 1:
+            node.model._level = 0
+            node.model._color = MINDMAP_ROOT_COLOR
+            self._resize_mindmap_node(node.model, node)
+        self.save_current_diagram()
+
+    def _resize_mindmap_node(self, model, node):
+        w, h = compute_mindmap_node_size(getattr(model, "_text", "Idea"), getattr(model, "_level", 1))
+        model._widget.resize(w, h)
+        node.geometry.recalculate_size()
+        node.graphics_object.set_geometry_changed()
+        node.graphics_object.move_connections()
+        node.graphics_object.update()
+
+    def edit_mindmap_node(self, model, node):
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            tr("mindmap_edit_text", "Edit Text"),
+            tr("mindmap_text_prompt", "Idea text:"),
+            getattr(model, "_text", ""),
+        )
+        if ok and text.strip():
+            model._text = text.strip()
+            self._resize_mindmap_node(model, node)
+            self.save_current_diagram()
+
+    def set_mindmap_color(self, model, node, color_hex):
+        model._color = color_hex
+        node.graphics_object.update()
+        for conn in self.scene.connections:
+            conn.graphics_object.update()
+        self.save_current_diagram()
+
+    def add_mindmap_child(self, parent_model, parent_node):
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            tr("mindmap_add_child", "Add Child Idea"),
+            tr("mindmap_text_prompt", "Idea text:"),
+            "",
+        )
+        if not ok or not text.strip():
+            return
+
+        parent_level = int(getattr(parent_model, "_level", 1))
+        child_level = parent_level + 1
+        existing_out = sum(
+            1 for c in self.scene.connections if c.get_node(PortType.output) is parent_node
+        )
+        if parent_level == 0:
+            branch_color = MINDMAP_BRANCH_COLORS[existing_out % len(MINDMAP_BRANCH_COLORS)]
+        else:
+            branch_color = getattr(parent_model, "_color", MINDMAP_BRANCH_COLORS[0]) or MINDMAP_BRANCH_COLORS[0]
+
+        child_node = self.scene.create_node(MindMapNodeModel)
+        child_model = child_node.model
+        child_model._text = text.strip()
+        child_model._level = child_level
+        child_model._color = branch_color
+        self._resize_mindmap_node(child_model, child_node)
+        w, h = child_model._widget.width(), child_model._widget.height()
+
+        parent_pos = parent_node.graphics_object.pos()
+        if parent_level == 0:
+            dir_x = 1 if existing_out % 2 == 0 else -1
+        else:
+            dir_x = -1 if parent_pos.x() < -40 else 1
+
+        out_idx = 0 if dir_x == 1 else 1
+        in_idx = 0 if dir_x == 1 else 1
+        same_side_nodes = [
+            c.get_node(PortType.input)
+            for c in self.scene.connections
+            if c.get_node(PortType.output) is parent_node
+            and c.get_port_index(PortType.output) == out_idx
+            and c.get_node(PortType.input) is not None
+        ]
+
+        dx = (parent_node.geometry.size.width() + 78) if dir_x == 1 else -(w + 40 + 78)
+        if not same_side_nodes:
+            target_y = parent_pos.y()
+        else:
+            max_bottom = max(
+                n.graphics_object.pos().y() + n.geometry.size.height()
+                for n in same_side_nodes
+            )
+            target_y = max_bottom + 24
+
+        child_node.graphics_object.setPos(QPointF(parent_pos.x() + dx, target_y))
+
+        def _get_ports(n, p_type):
+            attr = "output_ports" if p_type == PortType.output else "input_ports"
+            val = getattr(n.state, attr, None)
+            if val is None:
+                return []
+            return list(val()) if callable(val) else list(val)
+
+        outs = _get_ports(parent_node, PortType.output)
+        ins = _get_ports(child_node, PortType.input)
+        if out_idx < len(outs) and in_idx < len(ins):
+            self.scene.create_connection(outs[out_idx], ins[in_idx])
         self.save_current_diagram()
 
     def set_group_border(self, model, style, node):
@@ -1557,7 +1869,28 @@ class ProjectDiagramTab(QWidget):
     def show_node_context_menu(self, node, pos, screen_pos):
         menu = QMenu(self)
         model = node.model
-        
+
+        if model.name == "MindMapNode":
+            edit_act = menu.addAction(tr("mindmap_edit_text", "Edit Text"))
+            edit_act.triggered.connect(lambda: self.edit_mindmap_node(model, node))
+
+            add_child_act = menu.addAction(tr("mindmap_add_child", "Add Child Idea"))
+            add_child_act.triggered.connect(lambda: self.add_mindmap_child(model, node))
+
+            color_menu = menu.addMenu(tr("mindmap_branch_color", "Branch Color"))
+            palette = [MINDMAP_ROOT_COLOR] + [c for c in MINDMAP_BRANCH_COLORS if c != MINDMAP_ROOT_COLOR]
+            for color_hex in palette:
+                act = color_menu.addAction(color_hex)
+                act.setCheckable(True)
+                act.setChecked(getattr(model, "_color", "") == color_hex)
+                act.triggered.connect(lambda chk=False, c=color_hex: self.set_mindmap_color(model, node, c))
+
+            menu.addSeparator()
+            delete_action = menu.addAction("Delete Node")
+            delete_action.triggered.connect(lambda: self.scene.remove_node(node))
+            menu.exec(screen_pos)
+            return
+
         if model.name in ["DiamondNode", "CircleNode"]:
             rename_act = menu.addAction("Edit Text")
             rename_act.triggered.connect(lambda: self.rename_generic_node(model, node))

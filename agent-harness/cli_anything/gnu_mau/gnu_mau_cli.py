@@ -27,7 +27,8 @@ from cli_anything.gnu_mau.core.notes import (
     list_notes, get_note, create_note, update_note, delete_note, rename_note,
 )
 from cli_anything.gnu_mau.core.diagrams import (
-    list_diagrams, get_diagram, create_diagram, add_node, delete_diagram,
+    list_diagrams, get_diagram, create_diagram, add_node, create_mindmap,
+    delete_diagram,
 )
 from cli_anything.gnu_mau.core.tools import (
     scan_port, calc_ip, decode_jwt, hash_password,
@@ -69,15 +70,23 @@ def _print_dict(d, indent=0):
             click.echo(f"{prefix}{click.style(str(k), bold=True)}: {v}")
 
 
-def _resolve_project(project_id):
-    """Resolve project_id from argument or active session."""
+def _resolve_project(project_id, db_path=None):
+    """Resolve project_id from ID, project name, or active session."""
     if project_id:
+        projects = list_projects(db_path)
+        for p in projects:
+            if str(p.get("_id")) == str(project_id):
+                return p["_id"]
+        target = str(project_id).strip().lower()
+        for p in projects:
+            if (p.get("name") or "").strip().lower() == target:
+                return p["_id"]
         return project_id
     active = get_active_project()
     if active:
         return active
     # Try first project as fallback
-    projects = list_projects()
+    projects = list_projects(db_path)
     if projects:
         return projects[0]["_id"]
     raise click.ClickException("No project specified and no active project. "
@@ -305,8 +314,9 @@ def note_group(ctx):
 @click.pass_context
 def note_list_cmd(ctx, project_id):
     """List all notes for a project."""
-    pid = _resolve_project(project_id)
-    data = list_notes(pid)
+    db_path = ctx.obj.get("db_path")
+    pid = _resolve_project(project_id, db_path=db_path)
+    data = list_notes(pid, db_path=db_path)
     _output(data, ctx.obj["as_json"])
 
 
@@ -318,7 +328,7 @@ def note_list_cmd(ctx, project_id):
 @click.pass_context
 def note_new(ctx, project_id, name, note_type):
     """Create a new note."""
-    pid = _resolve_project(project_id)
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
     data = create_note(pid, name, note_type=note_type)
     _output(data, ctx.obj["as_json"])
 
@@ -329,8 +339,9 @@ def note_new(ctx, project_id, name, note_type):
 @click.pass_context
 def note_show(ctx, project_id, filename):
     """Display a note's content."""
-    pid = _resolve_project(project_id)
-    data = get_note(pid, filename)
+    db_path = ctx.obj.get("db_path")
+    pid = _resolve_project(project_id, db_path=db_path)
+    data = get_note(pid, filename, db_path=db_path)
     _output(data, ctx.obj["as_json"])
 
 
@@ -418,15 +429,38 @@ def diagram_show(ctx, project_id, filename):
 @click.option("-t", "--type", "node_type", default="TextNode",
               type=click.Choice(["TextNode", "DatabaseNode",
                                  "DatabaseTableNode", "DiamondNode",
-                                 "CircleNode", "GroupNode"]))
+                                 "CircleNode", "GroupNode", "MindMapNode"]))
 @click.option("-n", "--name", default="New Node")
 @click.option("-x", default=0.0, type=float)
 @click.option("-y", default=0.0, type=float)
 @click.pass_context
 def diagram_add_node(ctx, project_id, filename, node_type, name, x, y):
     """Add a node to a diagram."""
-    pid = _resolve_project(project_id)
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
     data = add_node(pid, filename, node_type=node_type, name=name, x=x, y=y)
+    _output(data, ctx.obj["as_json"])
+
+
+@diagram_group.command("mindmap")
+@click.option("-p", "--project", "project_id", default=None)
+@click.option("-n", "--name", required=True, help="Mind Map diagram name.")
+@click.option("--tree-json", default=None, help="JSON string describing the idea tree.")
+@click.option("--tree-file", default=None, type=click.Path(exists=True),
+              help="Path to JSON file describing the idea tree.")
+@click.option("--layout", type=click.Choice(["radial", "right"]), default="radial")
+@click.option("--overwrite", is_flag=True, default=False)
+@click.pass_context
+def diagram_mindmap(ctx, project_id, name, tree_json, tree_file, layout, overwrite):
+    """Create a Mind Map diagram from a structured tree JSON."""
+    if tree_file:
+        with open(tree_file, "r", encoding="utf-8") as fh:
+            tree = json.load(fh)
+    elif tree_json:
+        tree = json.loads(tree_json)
+    else:
+        raise click.ClickException("Provide --tree-json or --tree-file.")
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
+    data = create_mindmap(pid, name, tree, layout=layout, overwrite=overwrite)
     _output(data, ctx.obj["as_json"])
 
 

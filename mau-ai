@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""GNU Mau AI integration CLI helper (Projects, TODOs, Notes & Mind Maps)."""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+
+REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+HARNESS_DIR = os.path.join(REPO_DIR, "agent-harness")
+CONTAINER_DATA_DIR = "/mnt/ronal_disk/contenedores/gnu_mau_data"
+CONTAINER_CONFIG_DIR = "/mnt/ronal_disk/contenedores/gnu_mau_config"
+
+
+def resolve_data_dir():
+    env_dir = os.environ.get("GNU_MAU_DATA_DIR")
+    if env_dir:
+        return os.path.abspath(env_dir)
+    if os.path.isdir(CONTAINER_DATA_DIR):
+        return CONTAINER_DATA_DIR
+    if os.path.isdir(os.path.join(REPO_DIR, "mongita_data")):
+        return REPO_DIR
+    return os.getcwd()
+
+
+def resolve_config_file():
+    env_cfg = os.environ.get("GNU_MAU_CONFIG_DIR")
+    if env_cfg:
+        return os.path.join(os.path.abspath(env_cfg), "config.json")
+    host_cfg = os.path.join(CONTAINER_CONFIG_DIR, "config.json")
+    if os.path.exists(host_cfg):
+        return host_cfg
+    home_cfg = os.path.join(os.path.expanduser("~"), ".myapp", "config.json")
+    if os.path.exists(home_cfg):
+        return home_cfg
+    return os.path.join(REPO_DIR, "config.json")
+
+
+def is_ai_enabled():
+    cfg_path = resolve_config_file()
+    if not os.path.exists(cfg_path):
+        return True, cfg_path
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return bool(data.get("enable_ai_integration", True)), cfg_path
+    except Exception:
+        return True, cfg_path
+
+
+def _reexec_in_podman(raw_args):
+    """Run inside localhost/gnu-mau:latest when host Python lacks mongita."""
+    data_dir = resolve_data_dir()
+    cfg_dir = os.path.dirname(resolve_config_file())
+    forwarded = []
+    skip_next = False
+    for idx, arg in enumerate(raw_args):
+        if skip_next:
+            skip_next = False
+            continue
+        if arg == "--tree-file" and idx + 1 < len(raw_args):
+            with open(raw_args[idx + 1], "r", encoding="utf-8") as fh:
+                forwarded.extend(["--tree-json", fh.read()])
+            skip_next = True
+            continue
+        forwarded.append(arg)
+
+    cmd = [
+        "podman", "run", "--rm",
+        "--security-opt", "label=disable",
+        "-e", "MAU_AI_IN_CONTAINER=1",
+        "-e", "GNU_MAU_DATA_DIR=/data",
+        "-e", "GNU_MAU_CONFIG_DIR=/config",
+        "-v", f"{REPO_DIR}:/app:ro",
+        "-v", f"{data_dir}:/data",
+    ]
+    if os.path.isdir(cfg_dir):
+        cmd.extend(["-v", f"{cfg_dir}:/config"])
+    cmd.extend(["-w", "/app", "localhost/gnu-mau:latest", "python3", "/app/mau-ai", *forwarded])
+    raise SystemExit(subprocess.call(cmd))
+
+
+def _ensure_harness(raw_args):
+    try:
+        import mongita  # noqa: F401
+    except ImportError:
+        if os.environ.get("MAU_AI_IN_CONTAINER") != "1" and shutil.which("podman"):
+            _reexec_in_podman(raw_args)
+        raise
+
+    data_dir = resolve_data_dir()
+    os.environ.setdefault("GNUMAU_DB_PATH", os.path.join(data_dir, "mongita_data"))
+    os.environ.setdefault("GNUMAU_STORAGE_PATH", os.path.join(data_dir, "storage"))
+    for p in (REPO_DIR, HARNESS_DIR):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+
+def _resolve_project_id(identifier):
+    from cli_anything.gnu_mau.core import list_projects
+
+    projects = list_projects()
+    for p in projects:
+        if str(p.get("_id")) == str(identifier):
+            return p["_id"], p.get("name", "")
+    target = str(identifier).strip().lower()
+    for p in projects:
+        if (p.get("name") or "").strip().lower() == target:
+            return p["_id"], p.get("name", "")
+    raise ValueError(f"Proyecto no encontrado: {identifier}")
+
+
+def _require_ai_enabled():
+    enabled, cfg_path = is_ai_enabled()
+    if not enabled:
+        print(json.dumps({
+            "enabled": False,
+            "config_path": cfg_path,
+            "error": "La integración con IA está deshabilitada en Settings.",
+        }, ensure_ascii=False, indent=2))
+        raise SystemExit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="mau-ai", description="GNU Mau AI CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="Verificar si la integración IA está habilitada.")
+    sub.add_parser("list-projects", help="Listar proyectos disponibles.")
+
+    p_add_todo = sub.add_parser("add-todo", help="Crear una lista de TODOs.")
+    p_add_todo.add_argument("-p", "--project", required=True)
+    p_add_todo.add_argument("-t", "--title", required=True)
+    p_add_todo.add_argument("--tasks", nargs="+", required=True)
+
+    p_list_todos = sub.add_parser("list-todos", help="Listar TODOs de un proyecto.")
+    p_list_todos.add_argument("-p", "--project", required=True)
+
+    p_add_note = sub.add_parser("add-note", help="Crear o actualizar una nota .md/.txt.")
+    p_add_note.add_argument("-p", "--project", required=True)
+    p_add_note.add_argument("-n", "--name", required=True)
+    p_add_note.add_argument("-c", "--content", required=True)
+    p_add_note.add_argument("--type", dest="note_type", choices=["md", "txt"], default="md")
+
+    p_list_notes = sub.add_parser("list-notes", help="Listar notas (.md/.txt y Mongita).")
+    p_list_notes.add_argument("-p", "--project", required=True)
+
+    p_get_note = sub.add_parser("get-note", help="Leer el contenido de una nota.")
+    p_get_note.add_argument("-p", "--project", required=True)
+    p_get_note.add_argument("-n", "--name", required=True)
+
+    p_mindmap = sub.add_parser("create-mindmap", help="Crear mapa mental desde árbol JSON.")
+    p_mindmap.add_argument("-p", "--project", required=True)
+    p_mindmap.add_argument("-n", "--name", required=True)
+    p_mindmap.add_argument("--tree-json", default=None)
+    p_mindmap.add_argument("--tree-file", default=None)
+    p_mindmap.add_argument("--layout", choices=["radial", "right"], default="radial")
+    p_mindmap.add_argument("--overwrite", action="store_true")
+
+    args = parser.parse_args()
+
+    if args.command == "status":
+        enabled, cfg_path = is_ai_enabled()
+        print(json.dumps({"enabled": enabled, "config_path": cfg_path}, ensure_ascii=False, indent=2))
+        return
+
+    _ensure_harness(sys.argv[1:])
+
+    if args.command == "list-projects":
+        from cli_anything.gnu_mau.core import list_projects
+        data = [{"_id": p["_id"], "name": p.get("name", ""), "description": p.get("description", "")}
+                for p in list_projects()]
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+
+    pid, proj_name = _resolve_project_id(args.project)
+
+    if args.command == "list-todos":
+        from cli_anything.gnu_mau.core.todo import list_todos
+        print(json.dumps(list_todos(pid), ensure_ascii=False, indent=2))
+    elif args.command == "add-todo":
+        _require_ai_enabled()
+        from cli_anything.gnu_mau.core.todo import create_todo
+        content = "\n".join(f"☐ {item}" for item in args.tasks)
+        res = create_todo(pid, title=args.title, content=content)
+        res["project_name"] = proj_name
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.command == "add-note":
+        _require_ai_enabled()
+        from cli_anything.gnu_mau.core.notes import create_note, update_note
+        content = args.content.replace("\\n", "\n")
+        try:
+            create_note(pid, args.name, note_type=args.note_type)
+            fname = args.name if args.name.endswith(f".{args.note_type}") else f"{args.name}.{args.note_type}"
+            res = update_note(pid, fname, content)
+        except FileExistsError:
+            fname = args.name if args.name.endswith(f".{args.note_type}") else f"{args.name}.{args.note_type}"
+            res = update_note(pid, fname, content)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.command == "list-notes":
+        from cli_anything.gnu_mau.core.notes import list_notes
+        print(json.dumps(list_notes(pid), ensure_ascii=False, indent=2))
+    elif args.command == "get-note":
+        from cli_anything.gnu_mau.core.notes import get_note
+        print(json.dumps(get_note(pid, args.name), ensure_ascii=False, indent=2))
+    elif args.command == "create-mindmap":
+        _require_ai_enabled()
+        from cli_anything.gnu_mau.core.diagrams import create_mindmap
+        if args.tree_file:
+            with open(args.tree_file, "r", encoding="utf-8") as fh:
+                tree = json.load(fh)
+        elif args.tree_json:
+            tree = json.loads(args.tree_json)
+        else:
+            raise SystemExit("Debes especificar --tree-json o --tree-file.")
+        res = create_mindmap(pid, args.name, tree, layout=args.layout, overwrite=args.overwrite)
+        res["project_id"] = pid
+        res["project_name"] = proj_name
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

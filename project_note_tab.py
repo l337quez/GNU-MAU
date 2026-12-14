@@ -3,7 +3,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QTextEdit, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QSplitter, QInputDialog, QStackedWidget,
-    QRadioButton, QDialogButtonBox, QLabel, QDialog
+    QRadioButton, QDialogButtonBox, QLabel, QDialog, QSizePolicy
 )
 from PySide6.QtGui import QFont, QTextCursor, QTextCharFormat
 from PySide6.QtCore import Qt, Slot, QSize
@@ -11,7 +11,10 @@ from bson.objectid import ObjectId
 
 import os
 import markdown2
-from utils import get_resource_path, clean_text_format, format_project_header, get_fa_icon
+from utils import (
+    VisibleCheckBox, clean_text_format, format_project_header,
+    get_fa_icon, get_resource_path
+)
 from i18n import tr
 from emoji_picker import EmojiPicker
 from todo_text_editor import TodoTextEditor
@@ -77,6 +80,10 @@ class ProjectNoteTab(QWidget):
         self.note_to_delete_path = None
         self.note_to_delete_kind = None
         self.note_to_delete_target = None
+        self._notes_to_delete = []
+        self._confirm_mode = None
+        self._confirm_name_text = ""
+        self._confirm_count = 0
 
         self.preview_css = """
         <style>
@@ -205,41 +212,86 @@ class ProjectNoteTab(QWidget):
         self.main_layout.addWidget(self.view_stack, stretch=1)
 
         # --- Index 0: Classic List & Editor Splitter ---
+        self.classic_view_widget = QWidget()
+        self.classic_view_layout = QVBoxLayout(self.classic_view_widget)
+        self.classic_view_layout.setContentsMargins(0, 0, 0, 0)
+        self.classic_view_layout.setSpacing(6)
+
+        # Inline Confirmation Widget (horizontal, top of classic view)
+        self.delete_confirm_widget = QWidget()
+        self.delete_confirm_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.delete_confirm_widget.setVisible(False)
+        confirm_layout = QHBoxLayout(self.delete_confirm_widget)
+        confirm_layout.setContentsMargins(0, 4, 0, 4)
+        confirm_layout.setSpacing(8)
+
+        self.delete_confirm_label = QLabel("")
+        self.delete_confirm_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
+        confirm_layout.addWidget(self.delete_confirm_label)
+
+        self.confirm_btn = QPushButton(tr("btn_yes_delete", "Yes, Delete"))
+        self.confirm_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_btn.setStyleSheet(
+            "background-color: #e74c3c; color: white; padding: 5px 12px; border: none; border-radius: 4px; font-weight: bold;"
+        )
+        self.confirm_btn.clicked.connect(self.perform_delete)
+        confirm_layout.addWidget(self.confirm_btn)
+
+        self.cancel_btn = QPushButton(tr("btn_cancel", "Cancel"))
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setStyleSheet("padding: 5px 12px;")
+        self.cancel_btn.clicked.connect(self.cancel_delete)
+        confirm_layout.addWidget(self.cancel_btn)
+
+        confirm_layout.addStretch()
+        self.classic_view_layout.addWidget(self.delete_confirm_widget)
+
+        # Bulk Selection Bar (hidden until >= 1 visible item is checked)
+        self.selection_bar = QWidget()
+        self.selection_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.selection_bar.setVisible(False)
+        selection_layout = QHBoxLayout(self.selection_bar)
+        selection_layout.setContentsMargins(0, 2, 0, 2)
+        selection_layout.setSpacing(8)
+
+        self.select_all_checkbox = VisibleCheckBox(tr("select_all"))
+        self.select_all_checkbox.setCursor(Qt.PointingHandCursor)
+        self.select_all_checkbox.clicked.connect(self._on_select_all_clicked)
+        selection_layout.addWidget(self.select_all_checkbox)
+
+        selection_layout.addStretch()
+
+        self.delete_selected_btn = QPushButton(tr("delete_selected"))
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_selected_btn.setIconSize(QSize(13, 13))
+        self.delete_selected_btn.setCursor(Qt.PointingHandCursor)
+        self.delete_selected_btn.setStyleSheet("""
+            QPushButton {
+                padding: 4px 10px;
+                border-radius: 4px;
+                border: 1px solid #e74c3c;
+                color: #e74c3c;
+                background: transparent;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: rgba(231, 76, 60, 0.14);
+            }
+        """)
+        self.delete_selected_btn.clicked.connect(self.on_delete_selected_clicked)
+        selection_layout.addWidget(self.delete_selected_btn)
+
+        self.classic_view_layout.addWidget(self.selection_bar)
+
         self.explorer_group = QWidget()
         self.explorer_layout = QVBoxLayout(self.explorer_group)
         self.explorer_layout.setContentsMargins(0, 0, 0, 0)
         self.explorer_layout.setSpacing(6)
 
         self.notes_list_widget = QListWidget()
-        self.notes_list_widget.setStyleSheet("QListWidget QLineEdit { padding: 0px; margin: 0px; height: 26px; }")
         self.notes_list_widget.itemClicked.connect(self.open_selected_note)
-        self.notes_list_widget.itemChanged.connect(self.on_note_renamed)
+        self.notes_list_widget.itemDoubleClicked.connect(self._prompt_rename_note)
         self.explorer_layout.addWidget(self.notes_list_widget)
-
-        # Inline Confirmation Widget
-        self.delete_confirm_widget = QWidget()
-        self.delete_confirm_layout = QVBoxLayout(self.delete_confirm_widget)
-        self.delete_confirm_layout.setContentsMargins(0, 0, 0, 0)
-
-        self.delete_confirm_label = QLabel()
-        self.delete_confirm_label.setWordWrap(True)
-        self.delete_confirm_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
-        self.delete_confirm_layout.addWidget(self.delete_confirm_label)
-
-        button_layout = QHBoxLayout()
-        self.confirm_btn = QPushButton(tr("btn_yes_delete", "Yes, Delete"))
-        self.confirm_btn.setStyleSheet("background-color: #c0392b; color: white; font-weight: bold;")
-        self.confirm_btn.clicked.connect(self.perform_delete)
-
-        self.cancel_btn = QPushButton(tr("btn_cancel", "Cancel"))
-        self.cancel_btn.clicked.connect(self.cancel_delete)
-
-        button_layout.addWidget(self.confirm_btn)
-        button_layout.addWidget(self.cancel_btn)
-        self.delete_confirm_layout.addLayout(button_layout)
-
-        self.delete_confirm_widget.hide()
-        self.explorer_layout.addWidget(self.delete_confirm_widget)
 
         self.editor_group = QWidget()
         self.editor_layout = QVBoxLayout(self.editor_group)
@@ -327,7 +379,8 @@ class ProjectNoteTab(QWidget):
         self.splitter.addWidget(self.explorer_group)
         self.splitter.addWidget(self.editor_group)
         self.splitter.setSizes([160, 400])
-        self.view_stack.addWidget(self.splitter)
+        self.classic_view_layout.addWidget(self.splitter, stretch=1)
+        self.view_stack.addWidget(self.classic_view_widget)
 
         # --- Index 1: Cards Grid View (Mongita Quick Notes - Option A) ---
         self.cards_view = NotesCardGridWidget(self.main_window, self.project_id)
@@ -354,18 +407,17 @@ class ProjectNoteTab(QWidget):
         self.setEnabled(False)
 
     def keyPressEvent(self, event):
-        """Handle Delete key press to delete selected note in classic list view."""
-        if event.key() == Qt.Key_Delete:
-            if (
-                self.view_stack.currentIndex() == 0
-                and self.notes_list_widget.hasFocus()
-                and self.notes_list_widget.currentItem()
-            ):
-                self.delete_selected_note()
-            else:
-                super().keyPressEvent(event)
-        else:
-            super().keyPressEvent(event)
+        """Handle Delete key press to delete checked or selected note in classic list view."""
+        if event.key() == Qt.Key_Delete and self.view_stack.currentIndex() == 0 and self.notes_list_widget.hasFocus():
+            checked_items = self._get_checked_items(visible_only=True)
+            if checked_items:
+                self._prompt_delete_items(checked_items)
+                return
+            current = self.notes_list_widget.currentItem()
+            if current is not None:
+                self._prompt_delete_items([current])
+                return
+        super().keyPressEvent(event)
 
     def update_project_name(self, name):
         """Actualiza el encabezado contextual con el nombre del proyecto."""
@@ -394,6 +446,10 @@ class ProjectNoteTab(QWidget):
         self.link_btn.setIconSize(QSize(14, 14))
         self.quote_btn.setIcon(get_fa_icon("quote-left", color="#9cdcfe", size=14))
         self.quote_btn.setIconSize(QSize(14, 14))
+        self.select_all_checkbox.setText(tr("select_all"))
+        self._update_selection_controls()
+        if self.delete_confirm_widget.isVisible():
+            self._update_confirm_label()
         self.confirm_btn.setText(tr("btn_yes_delete", "Yes, Delete"))
         self.cancel_btn.setText(tr("btn_cancel", "Cancel"))
         self.edit_area.setPlaceholderText(
@@ -478,6 +534,7 @@ class ProjectNoteTab(QWidget):
         self.current_note_file = None
         self.current_note_id = None
         self.cancel_delete()
+        self._update_selection_controls()
 
         if self.project_id:
             self.setEnabled(True)
@@ -495,13 +552,127 @@ class ProjectNoteTab(QWidget):
             self.cards_view.set_project_id(None)
             self.setEnabled(False)
 
-    def load_notes_from_dir(self):
+    def _attach_note_item_widget(self, item, display_name, icon_name, icon_color, checked=False):
+        item.setText("")
+        item.setData(Qt.UserRole + 3, display_name)
+        item.setData(Qt.UserRole + 4, bool(checked))
+
+        row_widget = QWidget()
+        row_widget.setStyleSheet("background: transparent;")
+        row_layout = QHBoxLayout(row_widget)
+        row_layout.setContentsMargins(6, 4, 6, 4)
+        row_layout.setSpacing(8)
+
+        checkbox = VisibleCheckBox()
+        checkbox.setCursor(Qt.PointingHandCursor)
+        checkbox.setChecked(bool(checked))
+        checkbox.toggled.connect(
+            lambda is_checked, target_item=item: self._on_note_checkbox_toggled(target_item, is_checked)
+        )
+        row_layout.addWidget(checkbox)
+
+        icon_label = QLabel()
+        icon_label.setStyleSheet("background: transparent;")
+        icon_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        icon_label.setPixmap(get_fa_icon(icon_name, color=icon_color, size=14).pixmap(QSize(14, 14)))
+        row_layout.addWidget(icon_label)
+
+        name_label = QLabel(display_name)
+        name_label.setObjectName("note_name_label")
+        name_label.setStyleSheet("background: transparent;")
+        name_label.setMinimumWidth(0)
+        name_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        row_layout.addWidget(name_label, stretch=1)
+
+        row_widget.name_label = name_label
+        item.setSizeHint(QSize(0, max(30, row_widget.sizeHint().height())))
+        self.notes_list_widget.setItemWidget(item, row_widget)
+
+    def _get_item_checkbox(self, item):
+        widget = self.notes_list_widget.itemWidget(item)
+        if widget is None:
+            return None
+        return widget.findChild(VisibleCheckBox)
+
+    def _get_item_display_name(self, item):
+        name = item.data(Qt.UserRole + 3)
+        if name:
+            return str(name)
+        return item.text() or os.path.basename(str(item.data(Qt.UserRole) or ""))
+
+    def _get_checked_items(self, visible_only=True):
+        checked = []
+        for i in range(self.notes_list_widget.count()):
+            item = self.notes_list_widget.item(i)
+            if visible_only and item.isHidden():
+                continue
+            cb = self._get_item_checkbox(item)
+            if cb is not None and cb.isChecked():
+                checked.append(item)
+        return checked
+
+    def _update_selection_controls(self):
+        visible_count = 0
+        checked_count = 0
+        for i in range(self.notes_list_widget.count()):
+            item = self.notes_list_widget.item(i)
+            if item.isHidden():
+                continue
+            visible_count += 1
+            cb = self._get_item_checkbox(item)
+            if cb is not None and cb.isChecked():
+                checked_count += 1
+
+        has_selection = checked_count > 0
+        self.selection_bar.setVisible(has_selection)
+
+        self.select_all_checkbox.blockSignals(True)
+        self.select_all_checkbox.setEnabled(has_selection)
+        self.select_all_checkbox.setChecked(visible_count > 0 and checked_count == visible_count)
+        self.select_all_checkbox.blockSignals(False)
+
+        self.delete_selected_btn.setEnabled(has_selection)
+        self.delete_selected_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_selected_btn.setText(
+            tr("delete_selected_count").format(count=checked_count)
+            if has_selection
+            else tr("delete_selected")
+        )
+
+    def _on_note_checkbox_toggled(self, item, checked):
+        item.setData(Qt.UserRole + 4, bool(checked))
+        if self.delete_confirm_widget.isVisible():
+            self.cancel_delete()
+        self._update_selection_controls()
+
+    def _on_select_all_clicked(self, checked):
+        for i in range(self.notes_list_widget.count()):
+            item = self.notes_list_widget.item(i)
+            if item.isHidden():
+                continue
+            cb = self._get_item_checkbox(item)
+            if cb is not None:
+                cb.blockSignals(True)
+                cb.setChecked(checked)
+                cb.blockSignals(False)
+            item.setData(Qt.UserRole + 4, bool(checked))
+        if self.delete_confirm_widget.isVisible():
+            self.cancel_delete()
+        self._update_selection_controls()
+
+    def load_notes_from_dir(self, preserve_checks=True):
+        self.cancel_delete()
         selected_kind = None
         selected_target = None
         curr = self.notes_list_widget.currentItem()
         if curr is not None:
             selected_kind = curr.data(Qt.UserRole + 1)
             selected_target = curr.data(Qt.UserRole)
+
+        checked_targets = set()
+        if preserve_checks:
+            for it in self._get_checked_items(visible_only=False):
+                checked_targets.add((it.data(Qt.UserRole + 1), it.data(Qt.UserRole)))
 
         self.notes_list_widget.blockSignals(True)
         self.notes_list_widget.clear()
@@ -512,16 +683,17 @@ class ProjectNoteTab(QWidget):
                 f for f in os.listdir(self.notes_dir) if f.endswith(('.md', '.txt'))
             )
             for f in files:
-                item = QListWidgetItem(f)
-                item.setIcon(get_fa_icon("file-lines", color="#9cdcfe", size=14))
-                item.setData(Qt.UserRole, os.path.join(self.notes_dir, f))
+                full_path = os.path.join(self.notes_dir, f)
+                item = QListWidgetItem()
+                item.setData(Qt.UserRole, full_path)
                 item.setData(Qt.UserRole + 1, "file")
                 item.setData(Qt.UserRole + 2, "")
-                item.setFlags(item.flags() | Qt.ItemIsEditable)
-                item.setSizeHint(QSize(0, 30))
                 self.notes_list_widget.addItem(item)
+                self._attach_note_item_widget(
+                    item, f, "file-lines", "#9cdcfe", ("file", full_path) in checked_targets
+                )
 
-        # 2. Mongita quick notes (db.notes)
+        # 2. Quick notes (db.notes)
         if self.project_id and hasattr(self.main_window, "db"):
             db_notes = list(self.main_window.db.notes.find({"project_id": str(self.project_id)}))
             db_notes.sort(
@@ -532,16 +704,17 @@ class ProjectNoteTab(QWidget):
                 reverse=True,
             )
             for doc in db_notes:
+                note_id = str(doc["_id"])
                 title = (doc.get("title") or "").strip() or tr("note_untitled", "Untitled Note")
                 accent = (doc.get("color") or "").strip() or ("#3b82f6" if doc.get("pinned") else "#9cdcfe")
-                item = QListWidgetItem(title)
-                item.setIcon(get_fa_icon("note-sticky", color=accent, size=14))
-                item.setData(Qt.UserRole, str(doc["_id"]))
+                item = QListWidgetItem()
+                item.setData(Qt.UserRole, note_id)
                 item.setData(Qt.UserRole + 1, "card")
                 item.setData(Qt.UserRole + 2, doc.get("content", ""))
-                item.setFlags(item.flags() | Qt.ItemIsEditable)
-                item.setSizeHint(QSize(0, 30))
                 self.notes_list_widget.addItem(item)
+                self._attach_note_item_widget(
+                    item, title, "note-sticky", accent, ("card", note_id) in checked_targets
+                )
 
         if selected_target is not None:
             for i in range(self.notes_list_widget.count()):
@@ -554,6 +727,8 @@ class ProjectNoteTab(QWidget):
 
         if self.search_input.text():
             self.filter_notes(self.search_input.text())
+        else:
+            self._update_selection_controls()
 
     def render_markdown(self):
         raw_text = self.edit_area.toPlainText()
@@ -831,9 +1006,20 @@ class ProjectNoteTab(QWidget):
         query = (text or "").strip().lower()
         for i in range(self.notes_list_widget.count()):
             item = self.notes_list_widget.item(i)
-            title_match = query in item.text().lower()
+            title_match = query in self._get_item_display_name(item).lower()
             content_match = query in (item.data(Qt.UserRole + 2) or "").lower()
-            item.setHidden(not (title_match or content_match))
+            matches = title_match or content_match
+            item.setHidden(not matches)
+            if not matches:
+                cb = self._get_item_checkbox(item)
+                if cb is not None and cb.isChecked():
+                    cb.blockSignals(True)
+                    cb.setChecked(False)
+                    cb.blockSignals(False)
+                item.setData(Qt.UserRole + 4, False)
+        if self.delete_confirm_widget.isVisible():
+            self.cancel_delete()
+        self._update_selection_controls()
 
     def open_emoji_picker(self):
         # Solo funciona si estamos en modo edición
@@ -845,109 +1031,224 @@ class ProjectNoteTab(QWidget):
             if dialog.selected_emoji:
                 self.insert_md(dialog.selected_emoji, "")
 
+    def _update_confirm_label(self):
+        if self._confirm_mode == "single":
+            self.delete_confirm_label.setText(
+                tr("confirm_delete_record").format(key=self._confirm_name_text)
+            )
+        elif self._confirm_mode == "bulk":
+            self.delete_confirm_label.setText(
+                tr("confirm_delete_selected_notes").format(count=self._confirm_count)
+            )
+
+    def _prompt_delete_items(self, items):
+        entries = []
+        for item in items:
+            if item is None:
+                continue
+            target = item.data(Qt.UserRole)
+            kind = item.data(Qt.UserRole + 1) or "file"
+            name = self._get_item_display_name(item)
+            if target:
+                entries.append((kind, target, name))
+        if not entries:
+            return
+
+        self._notes_to_delete = entries
+        if len(entries) == 1:
+            self._confirm_mode = "single"
+            self._confirm_name_text = entries[0][2]
+            self._confirm_count = 1
+            self.note_to_delete_kind = entries[0][0]
+            self.note_to_delete_target = entries[0][1]
+            self.note_to_delete_path = entries[0][1] if entries[0][0] == "file" else None
+        else:
+            self._confirm_mode = "bulk"
+            self._confirm_name_text = ""
+            self._confirm_count = len(entries)
+            self.note_to_delete_kind = None
+            self.note_to_delete_target = None
+            self.note_to_delete_path = None
+
+        self._update_confirm_label()
+        self.delete_confirm_widget.setVisible(True)
+        self.cancel_btn.setFocus()
+
+    @Slot()
+    def on_delete_selected_clicked(self):
+        checked_items = self._get_checked_items(visible_only=True)
+        if not checked_items:
+            return
+        self._prompt_delete_items(checked_items)
+
     @Slot()
     def delete_selected_note(self):
         """Show inline confirmation for deleting the currently selected note."""
         current_item = self.notes_list_widget.currentItem()
         if not current_item:
             return
-
-        self.note_to_delete_kind = current_item.data(Qt.UserRole + 1) or "file"
-        self.note_to_delete_target = current_item.data(Qt.UserRole)
-        self.note_to_delete_path = self.note_to_delete_target if self.note_to_delete_kind == "file" else None
-        note_name = current_item.text()
-
-        self.delete_confirm_label.setText(tr("confirm_delete_record").format(key=note_name))
-        self.delete_confirm_widget.show()
-        self.cancel_btn.setFocus()
+        self._prompt_delete_items([current_item])
 
     @Slot()
     def perform_delete(self):
-        target = self.note_to_delete_target
-        kind = self.note_to_delete_kind
-        if target:
+        entries = list(self._notes_to_delete)
+        if not entries and self.note_to_delete_target:
+            entries = [(self.note_to_delete_kind or "file", self.note_to_delete_target, self._confirm_name_text)]
+
+        single_name = self._confirm_name_text
+        deleted_names = []
+        deleted_card = False
+
+        if entries:
+            notes_col = self.main_window.db.notes if hasattr(self.main_window, "db") else None
             try:
-                if kind == "card":
-                    notes_col = self.main_window.db.notes
-                    res = (
-                        notes_col.delete_one({"_id": ObjectId(target)})
-                        if ObjectId.is_valid(str(target))
-                        else notes_col.delete_one({"_id": target})
-                    )
-                    if getattr(res, "deleted_count", 0) == 0:
-                        notes_col.delete_one({"_id": str(target)})
-                    if self.current_note_id == target:
-                        self.current_note_id = None
-                        self.edit_area.clear()
-                        self.view_area.clear()
-                    self.load_notes_from_dir()
-                    self.cards_view.refresh_cards()
-                else:
-                    if os.path.exists(target):
-                        os.remove(target)
-                    if self.current_note_file == target:
-                        self.current_note_file = None
-                        self.edit_area.clear()
-                        self.view_area.clear()
-                    self.load_notes_from_dir()
+                for kind, target, name in entries:
+                    if kind == "card":
+                        if notes_col is not None:
+                            res = (
+                                notes_col.delete_one({"_id": ObjectId(target)})
+                                if ObjectId.is_valid(str(target))
+                                else notes_col.delete_one({"_id": target})
+                            )
+                            if getattr(res, "deleted_count", 0) == 0:
+                                notes_col.delete_one({"_id": str(target)})
+                        deleted_card = True
+                        deleted_names.append(name)
+                        if self.current_note_id == target:
+                            self.current_note_id = None
+                            self.is_rich_text = False
+                            self.edit_area.clear()
+                            self.view_area.clear()
+                            for btn in self.format_btns:
+                                btn.setEnabled(False)
+                    else:
+                        if os.path.exists(target):
+                            os.remove(target)
+                        deleted_names.append(name or os.path.basename(target))
+                        if self.current_note_file == target:
+                            self.current_note_file = None
+                            self.is_rich_text = False
+                            self.edit_area.clear()
+                            self.view_area.clear()
+                            for btn in self.format_btns:
+                                btn.setEnabled(False)
             except Exception as e:
                 self.delete_confirm_label.setText(f"Error: Could not delete note: {str(e)}")
                 return
 
+            self.load_notes_from_dir(preserve_checks=False)
+            if deleted_card and hasattr(self, "cards_view"):
+                self.cards_view.refresh_cards()
+
         self.cancel_delete()
+        self._update_selection_controls()
+
+        deleted_count = len(deleted_names)
+        if deleted_count:
+            name_for_msg = single_name or deleted_names[0]
+            msg = (
+                tr("note_deleted_title").format(title=name_for_msg)
+                if deleted_count == 1
+                else tr("notes_deleted_count").format(count=deleted_count)
+            )
+            if hasattr(self.main_window, "show_snackbar"):
+                self.main_window.show_snackbar(msg, 2500)
+            elif hasattr(self.main_window, "statusBar"):
+                self.main_window.statusBar().showMessage(msg, 2500)
 
     @Slot()
     def cancel_delete(self):
         self.note_to_delete_path = None
         self.note_to_delete_kind = None
         self.note_to_delete_target = None
+        self._notes_to_delete = []
+        self._confirm_mode = None
+        self._confirm_name_text = ""
+        self._confirm_count = 0
         self.delete_confirm_widget.hide()
-        self.notes_list_widget.setFocus()
 
     @Slot(QListWidgetItem)
-    def on_note_renamed(self, item):
+    def _prompt_rename_note(self, item):
+        if not item:
+            return
         note_kind = item.data(Qt.UserRole + 1) or "file"
+        old_display = self._get_item_display_name(item)
+
+        new_name, ok = QInputDialog.getText(
+            self,
+            tr("rename_note", "Rename Note"),
+            tr("note_name_prompt", "New note name:"),
+            QLineEdit.Normal,
+            old_display,
+        )
+        if not ok:
+            return
+        new_name = (new_name or "").strip()
+        if not new_name:
+            return
+
         if note_kind == "card":
             note_id = item.data(Qt.UserRole)
-            new_title = item.text().strip()
-            doc = self._find_db_note(note_id)
-            if not doc:
+            if new_name == old_display:
                 return
-            old_title = (doc.get("title") or "").strip() or tr("note_untitled", "Untitled Note")
-            if not new_title:
-                self.notes_list_widget.blockSignals(True)
-                item.setText(old_title)
-                self.notes_list_widget.blockSignals(False)
-                return
-            if new_title != old_title:
-                now = datetime.now().isoformat(timespec="seconds")
-                notes_col = self.main_window.db.notes
-                try:
-                    oid = ObjectId(note_id) if ObjectId.is_valid(str(note_id)) else note_id
-                    res = notes_col.update_one({"_id": oid}, {"$set": {"title": new_title, "updated_at": now}})
-                    if getattr(res, "matched_count", 0) == 0:
-                        notes_col.update_one({"_id": str(note_id)}, {"$set": {"title": new_title, "updated_at": now}})
-                except Exception:
-                    notes_col.update_one({"_id": str(note_id)}, {"$set": {"title": new_title, "updated_at": now}})
+            now = datetime.now().isoformat(timespec="seconds")
+            notes_col = self.main_window.db.notes
+            try:
+                oid = ObjectId(note_id) if ObjectId.is_valid(str(note_id)) else note_id
+                res = notes_col.update_one({"_id": oid}, {"$set": {"title": new_name, "updated_at": now}})
+                if getattr(res, "matched_count", 0) == 0:
+                    notes_col.update_one({"_id": str(note_id)}, {"$set": {"title": new_name, "updated_at": now}})
+            except Exception:
+                notes_col.update_one({"_id": str(note_id)}, {"$set": {"title": new_name, "updated_at": now}})
+
+            item.setData(Qt.UserRole + 3, new_name)
+            row_widget = self.notes_list_widget.itemWidget(item)
+            if row_widget is not None:
+                name_label = getattr(row_widget, "name_label", None) or row_widget.findChild(QLabel, "note_name_label")
+                if name_label is not None:
+                    name_label.setText(new_name)
+            if hasattr(self, "cards_view"):
                 self.cards_view.refresh_cards()
+            if self.search_input.text():
+                self.filter_notes(self.search_input.text())
             return
 
         old_path = item.data(Qt.UserRole)
         if not old_path or not os.path.exists(old_path):
             return
 
-        new_name = item.text()
+        old_ext = os.path.splitext(old_path)[1]
+        if old_ext and not new_name.lower().endswith((".md", ".txt")):
+            new_name += old_ext
+
         old_dir = os.path.dirname(old_path)
         new_path = os.path.join(old_dir, new_name)
+        if new_path == old_path:
+            return
 
-        if old_path != new_path:
-            try:
-                os.rename(old_path, new_path)
-                item.setData(Qt.UserRole, new_path)
-                if self.current_note_file == old_path:
-                    self.current_note_file = new_path
-            except Exception as e:
-                self.notes_list_widget.blockSignals(True)
-                item.setText(os.path.basename(old_path))
-                self.notes_list_widget.blockSignals(False)
-                QMessageBox.critical(self, "Error", f"Could not rename note: {e}")
+        if os.path.exists(new_path):
+            QMessageBox.warning(
+                self,
+                tr("rename_note", "Rename Note"),
+                tr("note_already_exists", "Note '{name}' already exists.").format(name=new_name),
+            )
+            return
+
+        try:
+            os.rename(old_path, new_path)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Could not rename note: {e}")
+            return
+
+        item.setData(Qt.UserRole, new_path)
+        item.setData(Qt.UserRole + 3, new_name)
+        if self.current_note_file == old_path:
+            self.current_note_file = new_path
+
+        row_widget = self.notes_list_widget.itemWidget(item)
+        if row_widget is not None:
+            name_label = getattr(row_widget, "name_label", None) or row_widget.findChild(QLabel, "note_name_label")
+            if name_label is not None:
+                name_label.setText(new_name)
+        if self.search_input.text():
+            self.filter_notes(self.search_input.text())

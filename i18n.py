@@ -110,6 +110,9 @@ TRANSLATIONS = {
         "note_type_label": "Note Type:",
         "note_name_label": "Note Name:",
         "note_name_placeholder": "Enter note name...",
+        "rename_note": "Rename Note",
+        "note_name_prompt": "New note name:",
+        "note_already_exists": "Note '{name}' already exists.",
         "note_cards_empty": "No quick notes yet. Click 'New note' to create one.",
         "note_title_placeholder": "Note title...",
         "note_card_content_placeholder": "Write your note here...",
@@ -137,6 +140,11 @@ TRANSLATIONS = {
         "confirm_delete_selected_diagrams": "Are you sure you want to delete {count} selected diagrams?",
         "diagram_deleted_name": "Diagram '{name}' deleted.",
         "diagrams_deleted_count": "{count} diagrams deleted.",
+        "diagram_type_mindmap": "Mind Map",
+        "mindmap_edit_text": "Edit Text",
+        "mindmap_add_child": "Add Child Idea",
+        "mindmap_branch_color": "Branch Color",
+        "mindmap_text_prompt": "Idea text:",
         
         # Settings Tab
         "settings_title": "Settings",
@@ -258,6 +266,9 @@ TRANSLATIONS = {
         "note_type_label": "Tipo de nota:",
         "note_name_label": "Nombre de la nota:",
         "note_name_placeholder": "Ingresa el nombre de la nota...",
+        "rename_note": "Renombrar nota",
+        "note_name_prompt": "Nuevo nombre de la nota:",
+        "note_already_exists": "La nota '{name}' ya existe.",
         "note_cards_empty": "No hay notas rápidas todavía. Haz clic en 'Nueva nota' para crear una.",
         "note_title_placeholder": "Título de la nota...",
         "note_card_content_placeholder": "Escribe tu nota aquí...",
@@ -285,6 +296,11 @@ TRANSLATIONS = {
         "confirm_delete_selected_diagrams": "¿Estás seguro de eliminar {count} diagramas seleccionados?",
         "diagram_deleted_name": "Diagrama '{name}' eliminado.",
         "diagrams_deleted_count": "{count} diagramas eliminados.",
+        "diagram_type_mindmap": "Mapa Mental",
+        "mindmap_edit_text": "Editar texto",
+        "mindmap_add_child": "Agregar sub-idea",
+        "mindmap_branch_color": "Color de rama",
+        "mindmap_text_prompt": "Texto de la idea:",
         
         # Settings Tab
         "settings_title": "Configuración",

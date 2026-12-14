@@ -29,6 +29,7 @@ a = Analysis(
         'i18n',
         'kanban_view',
         'notes_cards_view',
+        'mindmap_builder',
     ],
     hookspath=[],
     hooksconfig={},
