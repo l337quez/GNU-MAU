@@ -13,4 +13,4 @@ def image_to_bytes(image_path, output_py_file):
     print(f"¡Listo! Archivo '{output_py_file}' generado correctamente.")
 
 # Uso: pon el nombre de tu imagen aquí
-image_to_bytes("assets/banner/mau-logo.png", "icon.py")
+image_to_bytes("assets/banner/mau-logo-alpha.png", "icon.py")
