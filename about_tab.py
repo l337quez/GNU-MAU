@@ -2,8 +2,26 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QHBoxLayout, QFrame
 from PySide6.QtGui import QPixmap
 from PySide6.QtCore import Qt, QSize
 import os
-from utils import get_fa_icon, get_resource_path
+from utils import get_fa_icon, get_resource_path, get_app_dir
 from i18n import tr
+
+
+def _read_app_version(default="v0.3.2"):
+    """Lee la versión desde version.txt usando el fallback si no existe."""
+    for candidate in (
+        os.path.join(get_app_dir(), "version.txt"),
+        get_resource_path("version.txt"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.txt"),
+    ):
+        if os.path.exists(candidate):
+            try:
+                with open(candidate, "r", encoding="utf-8") as fh:
+                    text = fh.read().strip()
+                    if text:
+                        return text
+            except OSError:
+                pass
+    return default
 
 class AboutTab(QWidget):
     def __init__(self, main_window):
@@ -90,7 +108,7 @@ class AboutTab(QWidget):
         labels_layout.setContentsMargins(20, 20, 20, 20)
 
         labels_data = [
-            ("version:", "v0.2.12 Beta"),
+            ("version:", _read_app_version("v0.3.2")),
             ("license:", "GPL V3"),
             ("packaged:", "Ronal Forero"),
             ("translated:", "Ronal Forero"),
