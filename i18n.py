@@ -98,6 +98,14 @@ TRANSLATIONS = {
         "btn_cancel": "Cancel",
         "default_new_todo_title": "New List",
         "default_new_task": "☐ My first task",
+        "filter_by_column": "Filter by column",
+        "filter_all_columns": "All columns",
+        "priority_label": "Priority:",
+        "priority_lowest": "Lowest",
+        "priority_low": "Low",
+        "priority_medium": "Medium",
+        "priority_high": "High",
+        "priority_highest": "Highest",
         
         # Notes Tab
         "view_cards": "Cards View",
@@ -254,6 +262,14 @@ TRANSLATIONS = {
         "btn_cancel": "Cancelar",
         "default_new_todo_title": "Nueva lista",
         "default_new_task": "☐ Mi primera tarea",
+        "filter_by_column": "Filtrar por columna",
+        "filter_all_columns": "Todas las columnas",
+        "priority_label": "Prioridad:",
+        "priority_lowest": "Muy baja",
+        "priority_low": "Baja",
+        "priority_medium": "Media",
+        "priority_high": "Alta",
+        "priority_highest": "Muy alta",
         
         # Notes Tab
         "view_cards": "Vista Cuadro",

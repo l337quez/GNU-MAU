@@ -11,12 +11,12 @@ from PySide6.QtWidgets import (
     QLineEdit, QComboBox, QApplication, QStyle
 )
 from PySide6.QtCore import Qt, QSize, QRect, Signal, QPoint
-from PySide6.QtGui import QPainter, QColor, QFont, QPen, QBrush, QPalette
+from PySide6.QtGui import QPainter, QColor, QFont, QFontMetrics, QPen, QBrush, QPalette
 from bson.objectid import ObjectId
 
 from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
-from utils import clean_text_format, get_fa_icon
+from utils import clean_text_format, get_fa_icon, is_widget_dark
 from i18n import tr
 
 
@@ -26,6 +26,47 @@ def get_default_columns():
         tr("col_in_progress", "In Progress"),
         tr("col_done", "Done")
     ]
+
+
+PRIORITY_ORDER = ("lowest", "low", "medium", "high", "highest")
+
+PRIORITY_META = {
+    "lowest": {"icon": "angles-down", "color": "#64748b", "i18n": "priority_lowest", "default": "Lowest"},
+    "low": {"icon": "angle-down", "color": "#3b82f6", "i18n": "priority_low", "default": "Low"},
+    "medium": {"icon": "equals", "color": "#f59e0b", "i18n": "priority_medium", "default": "Medium"},
+    "high": {"icon": "angle-up", "color": "#f97316", "i18n": "priority_high", "default": "High"},
+    "highest": {"icon": "angles-up", "color": "#ef4444", "i18n": "priority_highest", "default": "Highest"},
+}
+
+
+def normalize_priority(value) -> str:
+    """Normalizes a todo priority string to one of PRIORITY_ORDER."""
+    key = str(value or "medium").strip().lower()
+    if key == "mediun":
+        key = "medium"
+    return key if key in PRIORITY_META else "medium"
+
+
+def get_priority_meta(value) -> dict:
+    """Returns icon, color and translated label metadata for a priority level."""
+    key = normalize_priority(value)
+    meta = dict(PRIORITY_META[key])
+    meta["key"] = key
+    meta["label"] = tr(meta["i18n"], meta["default"])
+    return meta
+
+
+def populate_priority_combo(combo: QComboBox, selected: str = "medium"):
+    """Populates a QComboBox with priority options and Font Awesome icons."""
+    target = normalize_priority(selected)
+    combo.blockSignals(True)
+    combo.clear()
+    for key in PRIORITY_ORDER:
+        meta = get_priority_meta(key)
+        combo.addItem(get_fa_icon(meta["icon"], color=meta["color"], size=13), meta["label"], key)
+    idx = combo.findData(target)
+    combo.setCurrentIndex(idx if idx >= 0 else combo.findData("medium"))
+    combo.blockSignals(False)
 
 
 def extract_card_metadata(content: str):
@@ -72,10 +113,8 @@ class KanbanCardDelegate(QStyledItemDelegate):
     adapting to light and dark themes.
     """
     def sizeHint(self, option, index):
-        badge = index.data(Qt.UserRole + 2)
-        height = 80 if badge else 66
         width = option.rect.width() if option and hasattr(option, "rect") and option.rect.width() > 0 else 240
-        return QSize(width, height)
+        return QSize(width, 80)
 
     def paint(self, painter, option, index):
         try:
@@ -89,11 +128,10 @@ class KanbanCardDelegate(QStyledItemDelegate):
             is_selected = bool(option.state & QStyle.State_Selected)
             is_hover = bool(option.state & QStyle.State_MouseOver)
 
-            # Detect theme brightness from palette
+            # Detect theme brightness from active window/widget
             pal = option.palette
             win_color = pal.window().color()
-            lum = (win_color.red() * 0.299 + win_color.green() * 0.587 + win_color.blue() * 0.114)
-            is_dark = lum < 128
+            is_dark = is_widget_dark(getattr(option, "widget", None))
 
             if is_dark:
                 # Dark theme styling
@@ -138,19 +176,42 @@ class KanbanCardDelegate(QStyledItemDelegate):
             snip_rect = QRect(card_rect.left() + 10, card_rect.top() + 28, card_rect.width() - 20, 18)
             painter.drawText(snip_rect, Qt.AlignLeft | Qt.AlignVCenter, snippet)
 
-            # Checkbox progress badge
+            # Checkbox progress badge & Priority pill
             badge = index.data(Qt.UserRole + 2) or ""
+            badge_font = QFont()
+            badge_font.setPointSize(8)
+            badge_font.setBold(True)
+            painter.setFont(badge_font)
+
             if badge:
-                badge_font = QFont()
-                badge_font.setPointSize(8)
-                badge_font.setBold(True)
-                painter.setFont(badge_font)
                 badge_rect = QRect(card_rect.left() + 10, card_rect.top() + 48, 68, 18)
                 painter.setBrush(QBrush(badge_bg))
                 painter.setPen(Qt.NoPen)
                 painter.drawRoundedRect(badge_rect, 4, 4)
                 painter.setPen(badge_text)
                 painter.drawText(badge_rect, Qt.AlignCenter, badge)
+
+            prio_meta = get_priority_meta(index.data(Qt.UserRole + 4))
+            prio_color = QColor(prio_meta["color"])
+            prio_bg = QColor(prio_color)
+            prio_bg.setAlpha(42 if is_dark else 26)
+            fm = QFontMetrics(badge_font)
+            text_w = fm.horizontalAdvance(prio_meta["label"])
+            pill_w = min(card_rect.width() - 92 if badge else card_rect.width() - 20, text_w + 26)
+            pill_rect = QRect(
+                card_rect.right() - 10 - pill_w,
+                card_rect.top() + 48,
+                pill_w,
+                18,
+            )
+            painter.setBrush(QBrush(prio_bg))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(pill_rect, 4, 4)
+            icon_rect = QRect(pill_rect.left() + 5, pill_rect.top() + 4, 10, 10)
+            get_fa_icon(prio_meta["icon"], color=prio_meta["color"], size=10).paint(painter, icon_rect)
+            painter.setPen(prio_color)
+            text_rect = QRect(pill_rect.left() + 18, pill_rect.top(), max(10, pill_rect.width() - 22), pill_rect.height())
+            painter.drawText(text_rect, Qt.AlignLeft | Qt.AlignVCenter, prio_meta["label"])
 
             painter.restore()
         except Exception as e:
@@ -243,6 +304,16 @@ class KanbanCardDialog(QDialog):
         col_layout.addWidget(col_label)
         col_layout.addWidget(self.col_combo)
         header_layout.addLayout(col_layout, stretch=2)
+
+        prio_layout = QHBoxLayout()
+        prio_label = QLabel(tr("priority_label", "Priority:"))
+        prio_label.setStyleSheet("font-weight: 500;")
+        self.priority_combo = QComboBox()
+        populate_priority_combo(self.priority_combo, self.todo_data.get("priority", "medium"))
+        self.priority_combo.setStyleSheet("padding: 5px 10px; border-radius: 6px;")
+        prio_layout.addWidget(prio_label)
+        prio_layout.addWidget(self.priority_combo)
+        header_layout.addLayout(prio_layout, stretch=1)
 
         layout.addLayout(header_layout)
 
@@ -458,6 +529,7 @@ class KanbanBoardWidget(QWidget):
         self.columns = []
         self.column_widgets = {}
         self.current_query = ""
+        self.current_column_filter = None
 
         self.init_ui()
 
@@ -565,14 +637,15 @@ class KanbanBoardWidget(QWidget):
             item.setData(Qt.UserRole + 1, snippet)
             item.setData(Qt.UserRole + 2, badge)
             item.setData(Qt.UserRole + 3, is_all_done)
+            item.setData(Qt.UserRole + 4, normalize_priority(todo.get("priority")))
 
             col_widget.list_widget.addItem(item)
 
         for col_widget in self.column_widgets.values():
             col_widget.update_badge()
 
-        if self.current_query:
-            self.filter_cards(self.current_query)
+        if self.current_query or self.current_column_filter is not None:
+            self.filter_cards(self.current_query, self.current_column_filter)
 
     def on_card_dropped(self, todo_id, target_column):
         """Called when a card is dropped into a column."""
@@ -600,7 +673,8 @@ class KanbanBoardWidget(QWidget):
             "content": tr("default_new_task", "☐ My first task"),
             "project_id": str(self.project_id),
             "status": column_name,
-            "column": column_name
+            "column": column_name,
+            "priority": "medium",
         }
         res = self.todos_collection.insert_one(new_todo)
         self.populate_cards()
@@ -635,6 +709,7 @@ class KanbanBoardWidget(QWidget):
                 new_title = dialog.title_input.text()
                 new_content = dialog.editor.toMarkdown()
                 new_col = dialog.col_combo.currentText()
+                new_priority = normalize_priority(dialog.priority_combo.currentData())
                 try:
                     oid = ObjectId(todo_id) if isinstance(todo_id, str) else todo_id
                     self.todos_collection.update_one(
@@ -643,7 +718,8 @@ class KanbanBoardWidget(QWidget):
                             "title": new_title,
                             "content": new_content,
                             "status": new_col,
-                            "column": new_col
+                            "column": new_col,
+                            "priority": new_priority,
                         }}
                     )
                 except Exception:
@@ -653,7 +729,8 @@ class KanbanBoardWidget(QWidget):
                             "title": new_title,
                             "content": new_content,
                             "status": new_col,
-                            "column": new_col
+                            "column": new_col,
+                            "priority": new_priority,
                         }}
                     )
 
@@ -738,10 +815,15 @@ class KanbanBoardWidget(QWidget):
                 self.main_window.show_snackbar(f"Column '{col_name}' deleted", 2000)
             self.card_updated.emit()
 
-    def filter_cards(self, query: str):
-        """Filters cards in all columns in real-time."""
-        self.current_query = query.strip().lower()
-        for col_widget in self.column_widgets.values():
+    def filter_cards(self, query: str, column_filter: str | None = None):
+        """Filters cards across columns in real-time by search query and optional column."""
+        self.current_query = (query or "").strip().lower()
+        self.current_column_filter = column_filter
+        for col_name, col_widget in self.column_widgets.items():
+            col_visible = (column_filter is None) or (col_name == column_filter)
+            col_widget.setVisible(col_visible)
+            if not col_visible:
+                continue
             for i in range(col_widget.list_widget.count()):
                 item = col_widget.list_widget.item(i)
                 title = (item.text() or "").lower()

@@ -2,9 +2,10 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QListWidget, QListWidgetItem, QLineEdit, QAbstractItemView,
-    QApplication, QLabel, QSplitter, QStackedWidget, QSizePolicy
+    QApplication, QLabel, QSplitter, QStackedWidget, QSizePolicy,
+    QComboBox, QMenu
 )
-from PySide6.QtCore import QTimer, Qt, QSize
+from PySide6.QtCore import QTimer, Qt, QSize, QPoint
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QFont
 # Other imports
 from bson.objectid import ObjectId
@@ -13,7 +14,9 @@ from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
 from utils import VisibleCheckBox, clean_text_format, format_project_header, get_fa_icon
 from i18n import tr
-from kanban_view import KanbanBoardWidget
+from kanban_view import (
+    KanbanBoardWidget, get_priority_meta, normalize_priority, populate_priority_combo
+)
 
 class ProjectTodoTab(QWidget):
     def __init__(self, main_window, project_id):
@@ -28,6 +31,7 @@ class ProjectTodoTab(QWidget):
         self._confirm_mode = None
         self._confirm_title_text = ""
         self._confirm_count = 0
+        self._selected_column_filter = None
 
         self.init_ui()
         self.load_todos()
@@ -93,6 +97,12 @@ class ProjectTodoTab(QWidget):
             get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
             QLineEdit.LeadingPosition,
         )
+        self.filter_action = self.search_input.addAction(
+            get_fa_icon("filter", color="#9cdcfe", size=14),
+            QLineEdit.TrailingPosition,
+        )
+        self.filter_action.setToolTip(tr("filter_by_column", "Filter by column"))
+        self.filter_action.triggered.connect(self._show_column_filter_menu)
         self.search_input.textChanged.connect(self.on_search_changed)
         self.top_control_layout.addWidget(self.search_input, stretch=1)
 
@@ -214,9 +224,24 @@ class ProjectTodoTab(QWidget):
         self.right_panel = QWidget()
         self.right_panel_layout = QVBoxLayout(self.right_panel)
 
+        self.title_row_layout = QHBoxLayout()
+        self.title_row_layout.setContentsMargins(0, 0, 0, 0)
+        self.title_row_layout.setSpacing(8)
+
         self.title_input = QLineEdit()
         self.title_input.setPlaceholderText(tr("list_title_placeholder"))
         self.title_input.textChanged.connect(self.start_save_timer)
+        self.title_row_layout.addWidget(self.title_input, stretch=1)
+
+        self.priority_label = QLabel(tr("priority_label", "Priority:"))
+        self.priority_label.setStyleSheet("font-weight: 500;")
+        self.title_row_layout.addWidget(self.priority_label)
+
+        self.priority_combo = QComboBox()
+        populate_priority_combo(self.priority_combo, "medium")
+        self.priority_combo.setMinimumWidth(115)
+        self.priority_combo.currentIndexChanged.connect(self._on_priority_changed)
+        self.title_row_layout.addWidget(self.priority_combo)
 
         self.toolbar_layout = QHBoxLayout()
         self.checkbox_button = QPushButton(tr("insert_task"))
@@ -257,7 +282,7 @@ class ProjectTodoTab(QWidget):
         self.text_editor = TodoTextEditor()
         self.text_editor.textChanged.connect(self.start_save_timer)
 
-        self.right_panel_layout.addWidget(self.title_input)
+        self.right_panel_layout.addLayout(self.title_row_layout)
         self.right_panel_layout.addLayout(self.toolbar_layout)
         self.right_panel_layout.addWidget(self.text_editor)
 
@@ -279,10 +304,13 @@ class ProjectTodoTab(QWidget):
         self.save_timer.setSingleShot(True)
         self.save_timer.timeout.connect(self.save_current_todo)
 
-    def _attach_todo_item_widget(self, item, title, checked=False):
+    def _attach_todo_item_widget(self, item, title, checked=False, priority="medium", column=""):
+        prio = normalize_priority(priority)
         item.setText("")
         item.setData(Qt.UserRole + 1, title)
         item.setData(Qt.UserRole + 2, bool(checked))
+        item.setData(Qt.UserRole + 3, column)
+        item.setData(Qt.UserRole + 4, prio)
 
         row_widget = QWidget()
         row_widget.setStyleSheet("background: transparent;")
@@ -299,10 +327,21 @@ class ProjectTodoTab(QWidget):
         row_layout.addWidget(checkbox)
 
         title_label = QLabel(title)
+        title_label.setObjectName("todo_title_label")
         title_label.setStyleSheet("background: transparent;")
         title_label.setMinimumWidth(0)
         title_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         row_layout.addWidget(title_label, stretch=1)
+
+        meta = get_priority_meta(prio)
+        prio_icon = QLabel()
+        prio_icon.setObjectName("todo_priority_icon")
+        prio_icon.setFixedSize(16, 16)
+        prio_icon.setAlignment(Qt.AlignCenter)
+        prio_icon.setStyleSheet("background: transparent;")
+        prio_icon.setPixmap(get_fa_icon(meta["icon"], color=meta["color"], size=12).pixmap(12, 12))
+        prio_icon.setToolTip(f"{tr('priority_label', 'Priority:')} {meta['label']}")
+        row_layout.addWidget(prio_icon)
 
         item.setSizeHint(QSize(0, max(30, row_widget.sizeHint().height())))
         self.todo_list_widget.setItemWidget(item, row_widget)
@@ -387,6 +426,8 @@ class ProjectTodoTab(QWidget):
                     item,
                     self._get_item_title(item),
                     bool(item.data(Qt.UserRole + 2)),
+                    priority=item.data(Qt.UserRole + 4) or "medium",
+                    column=item.data(Qt.UserRole + 3) or "",
                 )
 
     def _update_confirm_label(self):
@@ -441,6 +482,7 @@ class ProjectTodoTab(QWidget):
                 self.text_editor.blockSignals(True)
                 self.title_input.clear()
                 self.text_editor.clear()
+                populate_priority_combo(self.priority_combo, "medium")
                 self.title_input.blockSignals(False)
                 self.text_editor.blockSignals(False)
 
@@ -472,17 +514,30 @@ class ProjectTodoTab(QWidget):
         self.text_editor.blockSignals(True)
         self.todo_list_widget.clear()
         
+        if hasattr(self, "kanban_board"):
+            self.kanban_board.load_columns()
+        columns = self.kanban_board.columns if hasattr(self, "kanban_board") and self.kanban_board.columns else []
+        default_col = columns[0] if columns else "To Do"
+
         todos = self.todos_collection.find({"project_id": str(self.project_id)})
         for todo in todos:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, str(todo["_id"]))
             self.todo_list_widget.addItem(item)
-            self._attach_todo_item_widget(item, todo.get("title", ""), False)
+            raw_col = todo.get("status") or todo.get("column")
+            resolved_col = raw_col if (raw_col and (not columns or raw_col in columns)) else default_col
+            self._attach_todo_item_widget(
+                item,
+                todo.get("title", ""),
+                False,
+                priority=todo.get("priority", "medium"),
+                column=resolved_col,
+            )
         
         self.title_input.blockSignals(False)
         self.text_editor.blockSignals(False)
 
-        if hasattr(self, "search_input") and self.search_input.text():
+        if (hasattr(self, "search_input") and self.search_input.text()) or self._selected_column_filter is not None:
             self.filter_classic_todos(self.search_input.text())
         else:
             self._update_selection_controls()
@@ -494,6 +549,7 @@ class ProjectTodoTab(QWidget):
         if first_visible_row is not None:
             self.title_input.setEnabled(True)
             self.text_editor.setEnabled(True)
+            self.priority_combo.setEnabled(True)
             self.todo_list_widget.setCurrentRow(first_visible_row)
             self.select_todo_item(self.todo_list_widget.item(first_visible_row))
         else:
@@ -503,10 +559,12 @@ class ProjectTodoTab(QWidget):
             self.text_editor.blockSignals(True)
             self.title_input.clear()
             self.text_editor.clear()
+            populate_priority_combo(self.priority_combo, "medium")
             self.title_input.blockSignals(False)
             self.text_editor.blockSignals(False)
             self.title_input.setEnabled(False)
             self.text_editor.setEnabled(False)
+            self.priority_combo.setEnabled(False)
             self.title_input.setPlaceholderText(tr("no_tasks_placeholder"))
 
     def top_add_task_clicked(self):
@@ -524,7 +582,8 @@ class ProjectTodoTab(QWidget):
             "content": tr("default_new_task", "☐ My first task"),
             "project_id": str(self.project_id),
             "status": first_col,
-            "column": first_col
+            "column": first_col,
+            "priority": "medium",
         }
         res = self.todos_collection.insert_one(new_todo)
         self.load_todos()
@@ -539,6 +598,7 @@ class ProjectTodoTab(QWidget):
         if not item: return
         self.title_input.setEnabled(True)
         self.text_editor.setEnabled(True)
+        self.priority_combo.setEnabled(True)
         self.save_current_todo()
         self.current_todo_id = item.data(Qt.UserRole)
         self.current_todo_item = item
@@ -549,6 +609,7 @@ class ProjectTodoTab(QWidget):
             self.text_editor.blockSignals(True)
             self.title_input.setText(data.get("title", ""))
             self.text_editor.setMarkdown(data.get("content", ""))
+            populate_priority_combo(self.priority_combo, data.get("priority", "medium"))
             self.title_input.blockSignals(False)
             self.text_editor.blockSignals(False)
 
@@ -563,18 +624,24 @@ class ProjectTodoTab(QWidget):
         if self.current_todo_id:
             self.save_timer.start()
 
+    def _on_priority_changed(self, _index):
+        if self.current_todo_id:
+            self.save_current_todo()
+
     def save_current_todo(self, target_item=None):
             if not self.current_todo_id: return
             self.save_timer.stop()
             
             title = self.title_input.text()
             content = self.text_editor.toMarkdown()
+            priority = normalize_priority(self.priority_combo.currentData())
 
             self.todos_collection.update_one(
                 {"_id": ObjectId(self.current_todo_id)},
                 {"$set": {
                     "title": title, 
                     "content": content,
+                    "priority": priority,
                     "project_id": str(self.project_id)
                 }}
             )
@@ -587,11 +654,17 @@ class ProjectTodoTab(QWidget):
             if item_to_update:
                 try:
                     item_to_update.setData(Qt.UserRole + 1, title)
+                    item_to_update.setData(Qt.UserRole + 4, priority)
                     row_widget = self.todo_list_widget.itemWidget(item_to_update)
                     if row_widget is not None:
-                        label = row_widget.findChild(QLabel)
+                        label = row_widget.findChild(QLabel, "todo_title_label") or row_widget.findChild(QLabel)
                         if label is not None:
                             label.setText(title)
+                        prio_icon = row_widget.findChild(QLabel, "todo_priority_icon")
+                        if prio_icon is not None:
+                            meta = get_priority_meta(priority)
+                            prio_icon.setPixmap(get_fa_icon(meta["icon"], color=meta["color"], size=12).pixmap(12, 12))
+                            prio_icon.setToolTip(f"{tr('priority_label', 'Priority:')} {meta['label']}")
                 except RuntimeError:
                     self.current_todo_item = None
 
@@ -624,22 +697,14 @@ class ProjectTodoTab(QWidget):
             self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#9cdcfe", size=14))
             self.btn_view_list.setStyleSheet(active_style)
             self.btn_view_board.setStyleSheet(inactive_style)
+            self.add_column_btn.setVisible(False)
             self.add_column_btn.setEnabled(False)
-            self.add_column_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: transparent;
-                    border: 1px dashed rgba(128, 128, 128, 0.25);
-                    color: rgba(128, 128, 128, 0.45);
-                    border-radius: 6px;
-                    padding: 4px 12px;
-                    font-size: 12px;
-                }
-            """)
         else:
             self.btn_view_list.setIcon(get_fa_icon("list", color="#9cdcfe", size=14))
             self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#ffffff", size=14))
             self.btn_view_list.setStyleSheet(inactive_style)
             self.btn_view_board.setStyleSheet(active_style)
+            self.add_column_btn.setVisible(True)
             self.add_column_btn.setEnabled(True)
             self.add_column_btn.setStyleSheet("""
                 QPushButton {
@@ -661,8 +726,6 @@ class ProjectTodoTab(QWidget):
             self.view_stack.setCurrentIndex(0)
             self.update_view_buttons(0)
             self.load_todos()
-            if self.search_input.text():
-                self.filter_classic_todos(self.search_input.text())
 
     def switch_to_board_view(self):
         """Cambia a la vista de tablero Kanban en 1 solo clic garantizado."""
@@ -673,8 +736,8 @@ class ProjectTodoTab(QWidget):
             self.view_stack.setCurrentIndex(1)
             self.update_view_buttons(1)
             self.kanban_board.refresh_board()
-            if self.search_input.text():
-                self.kanban_board.filter_cards(self.search_input.text())
+            if self.search_input.text() or self._selected_column_filter is not None:
+                self.kanban_board.filter_cards(self.search_input.text(), self._selected_column_filter)
 
     def toggle_view_mode(self):
         if self.view_stack.currentIndex() == 0:
@@ -682,18 +745,62 @@ class ProjectTodoTab(QWidget):
         else:
             self.switch_to_list_view()
 
+    def _update_filter_action_ui(self):
+        if not hasattr(self, "filter_action"):
+            return
+        if self._selected_column_filter is None:
+            self.filter_action.setIcon(get_fa_icon("filter", color="#9cdcfe", size=14))
+            self.filter_action.setToolTip(tr("filter_by_column", "Filter by column"))
+        else:
+            self.filter_action.setIcon(get_fa_icon("filter", color="#3b82f6", size=14))
+            self.filter_action.setToolTip(
+                f"{tr('filter_by_column', 'Filter by column')}: {self._selected_column_filter}"
+            )
+
+    def _show_column_filter_menu(self):
+        if hasattr(self, "kanban_board"):
+            self.kanban_board.load_columns()
+        columns = list(self.kanban_board.columns) if hasattr(self, "kanban_board") else []
+
+        menu = QMenu(self)
+        all_act = menu.addAction(tr("filter_all_columns", "All columns"))
+        all_act.setCheckable(True)
+        all_act.setChecked(self._selected_column_filter is None)
+        all_act.triggered.connect(lambda _chk=False: self._set_column_filter(None))
+
+        if columns:
+            menu.addSeparator()
+            for col in columns:
+                act = menu.addAction(col)
+                act.setCheckable(True)
+                act.setChecked(self._selected_column_filter == col)
+                act.triggered.connect(lambda _chk=False, c=col: self._set_column_filter(c))
+
+        anchor = self.search_input.mapToGlobal(
+            QPoint(max(0, self.search_input.width() - menu.sizeHint().width()), self.search_input.height() + 2)
+        )
+        menu.exec(anchor)
+
+    def _set_column_filter(self, column_name):
+        self._selected_column_filter = column_name
+        self._update_filter_action_ui()
+        self.on_search_changed(self.search_input.text())
+
     def on_search_changed(self, text):
         """Filtra en tiempo real según la vista activa."""
         if self.view_stack.currentIndex() == 1:
-            self.kanban_board.filter_cards(text)
+            self.kanban_board.filter_cards(text, self._selected_column_filter)
         else:
             self.filter_classic_todos(text)
 
     def filter_classic_todos(self, query):
-        query = query.strip().lower()
+        query = (query or "").strip().lower()
         for i in range(self.todo_list_widget.count()):
             item = self.todo_list_widget.item(i)
-            matches = query in self._get_item_title(item).lower()
+            title_matches = (not query) or (query in self._get_item_title(item).lower())
+            item_col = item.data(Qt.UserRole + 3) or ""
+            col_matches = (self._selected_column_filter is None) or (item_col == self._selected_column_filter)
+            matches = title_matches and col_matches
             item.setHidden(not matches)
             if not matches:
                 cb = self._get_item_checkbox(item)
@@ -712,15 +819,22 @@ class ProjectTodoTab(QWidget):
         self.kanban_board.prompt_add_column()
 
     def on_kanban_updated(self):
-        # Cuando se actualizan tarjetas en Kanban, sincronizar lista clásica si está cargada
-        pass
+        # Si el filtro por columna quedó obsoleto tras renombrar/eliminar columna, limpiarlo
+        if self._selected_column_filter is not None and hasattr(self, "kanban_board"):
+            if self._selected_column_filter not in self.kanban_board.columns:
+                self._selected_column_filter = None
+                self._update_filter_action_ui()
+                self.kanban_board.filter_cards(self.search_input.text(), None)
 
     def update_project_id(self, new_project_id):
         if self.current_todo_id:
             self.save_current_todo()
         self.project_id = new_project_id
         self.current_todo_id = None
+        self._selected_column_filter = None
+        self._update_filter_action_ui()
         self.kanban_board.project_id = new_project_id
+        self.kanban_board.current_column_filter = None
         if self.view_stack.currentIndex() == 1:
             self.kanban_board.refresh_board()
         else:
@@ -788,6 +902,18 @@ class ProjectTodoTab(QWidget):
         self.copy_btn.setToolTip(tr("copy_tasks"))
         self.top_add_task_btn.setText(tr("new_list", "New Task"))
         self.search_input.setPlaceholderText(tr("search_tasks_placeholder", "Search tasks..."))
+        self._update_filter_action_ui()
+        self.priority_label.setText(tr("priority_label", "Priority:"))
+        current_prio = self.priority_combo.currentData() or "medium"
+        populate_priority_combo(self.priority_combo, current_prio)
+        for i in range(self.todo_list_widget.count()):
+            item = self.todo_list_widget.item(i)
+            row_widget = self.todo_list_widget.itemWidget(item)
+            if row_widget is not None:
+                prio_icon = row_widget.findChild(QLabel, "todo_priority_icon")
+                if prio_icon is not None:
+                    meta = get_priority_meta(item.data(Qt.UserRole + 4) or "medium")
+                    prio_icon.setToolTip(f"{tr('priority_label', 'Priority:')} {meta['label']}")
         self.add_column_btn.setText(tr("add_column", "Add Column"))
         self.btn_view_list.setText(tr("view_list", "List"))
         self.btn_view_board.setText(tr("view_board", "Board"))
