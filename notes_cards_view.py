@@ -11,7 +11,10 @@ from PySide6.QtWidgets import (
     QSizePolicy
 )
 from PySide6.QtCore import Qt, QSize, QRectF, Signal, QEvent
-from PySide6.QtGui import QPainter, QPainterPath, QColor, QFont, QFontMetrics, QPen, QBrush
+from PySide6.QtGui import (
+    QPainter, QPainterPath, QColor, QFont, QFontMetrics, QPen, QBrush,
+    QTextLayout, QTextOption,
+)
 from bson.objectid import ObjectId
 
 from todo_text_editor import TodoTextEditor
@@ -116,8 +119,8 @@ def _get_card_palette(widget) -> dict:
     }
 
 
-def _format_body_snippet(content: str, max_chars: int = 240, max_lines: int = 6) -> str:
-    """Formats note content into a clean, scannable multi-line card preview."""
+def _format_body_snippet(content: str, max_chars: int = 800, max_lines: int = 14) -> str:
+    """Normalizes note content into a clean, compact preview for pixel-accurate wrapping."""
     if not content:
         return ""
     lines = [line.rstrip() for line in content.replace("\r\n", "\n").split("\n")]
@@ -153,6 +156,116 @@ def _format_body_snippet(content: str, max_chars: int = 240, max_lines: int = 6)
     return text
 
 
+class _CardBodyPreview(QWidget):
+    """Paints wrapped multi-line note preview clipped cleanly to whole lines with ellipsis."""
+
+    def __init__(self, font: QFont, parent=None):
+        super().__init__(parent)
+        self._text = ""
+        self._text_color = QColor("#e5e7eb")
+        self.setFont(font)
+        self.setMinimumSize(0, 0)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def setText(self, text: str):
+        self._text = text or ""
+        self.update()
+
+    def text(self) -> str:
+        return self._text
+
+    def setTextColor(self, color: str | QColor):
+        self._text_color = QColor(color)
+        self.update()
+
+    def paintEvent(self, _event):
+        if not self._text:
+            return
+        w = self.width()
+        h = self.height()
+        if w <= 4 or h <= 4:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        painter.setFont(self.font())
+        painter.setPen(self._text_color)
+
+        metrics = QFontMetrics(self.font())
+        line_h = max(1, metrics.lineSpacing())
+        max_lines = max(1, h // line_h)
+
+        opt = QTextOption(Qt.AlignLeft | Qt.AlignTop)
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+
+        rendered_lines: list[str] = []
+        paragraphs = self._text.split("\n")
+        overflow = False
+
+        for p_idx, para in enumerate(paragraphs):
+            if not para:
+                if len(rendered_lines) < max_lines:
+                    rendered_lines.append("")
+                    continue
+                overflow = True
+                break
+
+            layout = QTextLayout(para, self.font())
+            layout.setTextOption(opt)
+            layout.beginLayout()
+            while True:
+                line = layout.createLine()
+                if not line.isValid():
+                    break
+                line.setLineWidth(w)
+                start = line.textStart()
+                length = line.textLength()
+                if len(rendered_lines) < max_lines:
+                    rendered_lines.append((para, start, length))
+                else:
+                    overflow = True
+                    break
+            layout.endLayout()
+
+            if overflow:
+                break
+            if len(rendered_lines) >= max_lines and p_idx < len(paragraphs) - 1:
+                overflow = True
+                break
+
+        if not rendered_lines:
+            painter.end()
+            return
+
+        final_lines: list[str] = []
+        for idx, entry in enumerate(rendered_lines):
+            is_last = idx == len(rendered_lines) - 1
+            if isinstance(entry, str):
+                line_text = entry
+                if is_last and overflow:
+                    line_text = "..."
+            else:
+                para, start, length = entry
+                if is_last and overflow:
+                    tail = para[start:].strip()
+                    if len(tail) > length:
+                        line_text = metrics.elidedText(tail, Qt.ElideRight, w)
+                    else:
+                        base = tail.rstrip(". ")
+                        line_text = metrics.elidedText(f"{base}..." if base else "...", Qt.ElideRight, w)
+                else:
+                    line_text = para[start:start + length].rstrip()
+            final_lines.append(line_text)
+
+        for row, line_text in enumerate(final_lines):
+            y = row * line_h
+            if line_text:
+                painter.drawText(QRectF(0, y, w, line_h), Qt.AlignLeft | Qt.AlignVCenter, line_text)
+
+        painter.end()
+
+
 def _format_short_date(iso_str: str) -> str:
     """Formats an ISO timestamp as a compact YYYY-MM-DD string."""
     if not iso_str:
@@ -180,8 +293,9 @@ class NoteCardWidget(QFrame):
         self._full_title = (note_data.get("title") or "").strip() or tr("note_untitled", "Untitled Note")
 
         self.setObjectName("NoteCard")
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.setMinimumHeight(172)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(196)
         self.setCursor(Qt.PointingHandCursor)
 
         self._init_ui()
@@ -228,14 +342,10 @@ class NoteCardWidget(QFrame):
 
         layout.addLayout(header_layout)
 
-        # Body snippet
-        self.body_label = QLabel()
-        self.body_label.setWordWrap(True)
-        self.body_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        # Body snippet (fixed-height card safe preview with pixel-accurate ellipsis)
         body_font = QFont("Segoe UI", 10)
         body_font.setPixelSize(13)
-        self.body_label.setFont(body_font)
-        self.body_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.body_label = _CardBodyPreview(body_font, self)
         layout.addWidget(self.body_label, stretch=1)
 
         # Footer: short updated date + badges
@@ -308,7 +418,7 @@ class NoteCardWidget(QFrame):
         is_pinned = bool(self.note_data.get("pinned", False))
 
         self.title_label.setStyleSheet(f"background: transparent; border: none; color: {pal['title_fg']};")
-        self.body_label.setStyleSheet(f"background: transparent; border: none; color: {pal['body_fg']};")
+        self.body_label.setTextColor(pal["body_fg"])
         self.date_label.setStyleSheet(f"background: transparent; border: none; color: {pal['meta_fg']};")
         self.pinned_badge.setStyleSheet(
             f"background-color: {pal['pin_pill_bg']}; color: {pal['pin_pill_fg']}; "
