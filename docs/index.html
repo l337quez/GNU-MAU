@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GNU Mau — Multipurpose Automation Utility (v0.3.2)</title>
-  <meta name="description" content="GNU Mau: centro de productividad 100% local para Backend e Ingeniería DevOps. Proyectos, credenciales, tareas Kanban, notas rápidas, baúl Markdown, diagramas inteligentes, recordatorios y MCP local." />
+  <meta name="description" content="GNU Mau: centro de productividad 100% local para Backend e Ingeniería DevOps. Comandos, enlaces y datos rápidos por proyecto, tareas Kanban, notas rápidas, baúl Markdown, diagramas inteligentes, recordatorios y MCP local." />
   <link rel="icon" type="image/png" href="assets/mau-logo-alpha.png" />
   <style>
     :root {
@@ -842,7 +842,7 @@
         </h1>
 
         <p class="hero-sub" data-i18n="hero_sub">
-          GNU Mau (Multipurpose Automation Utility) reúne credenciales seguras, comandos ejecutables, tareas Kanban, notas rápidas, un Baúl Markdown, diagramas inteligentes y recordatorios en una app de escritorio rápida y sin nube obligatoria.
+          GNU Mau (Multipurpose Automation Utility) reúne tus comandos frecuentes, enlaces y datos rápidos por proyecto, tareas Kanban, notas rápidas, un Baúl Markdown, diagramas inteligentes y recordatorios en una app de escritorio rápida y sin nube obligatoria.
         </p>
 
         <div class="hero-ctas">
@@ -898,7 +898,7 @@
               <div class="app-panel active" id="panel-project">
                 <div class="panel-header">
                   <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
-                  <span class="tag tag-blue" data-i18n="mock_secret_badge">Secretos enmascarados + 1-clic terminal</span>
+                  <span class="tag tag-blue" data-i18n="mock_secret_badge">Copia en 1 clic + abrir terminal o navegador</span>
                 </div>
                 <table class="mock-table">
                   <thead>
@@ -910,9 +910,9 @@
                   </thead>
                   <tbody>
                     <tr class="mock-row-pinned">
-                      <td><strong>PROD_API_KEY</strong> <span class="tag tag-blue">Pinned</span></td>
-                      <td><code>••••••••••••</code></td>
-                      <td><span class="act-row"><svg class="fa-icon pin-active" aria-hidden="true"><use href="#fa-thumbtack"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-eye"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-copy"/></svg></span></td>
+                      <td><strong>LOGS_PROD</strong> <span class="tag tag-blue">Pinned</span></td>
+                      <td><code>kubectl logs -f deploy/api -n prod</code></td>
+                      <td><span class="act-row"><svg class="fa-icon pin-active" aria-hidden="true"><use href="#fa-thumbtack"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-copy"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-terminal"/></svg></span></td>
                     </tr>
                     <tr>
                       <td><strong>DEPLOY_SSH</strong></td>
@@ -952,9 +952,9 @@
                     </tr>
                     <tr class="mock-row-pinned">
                       <td><span class="mock-chk" aria-hidden="true"></span></td>
-                      <td><strong>REDIS_PASS</strong></td>
-                      <td><code>••••••••••••</code></td>
-                      <td><span class="act-row"><svg class="fa-icon pin-active" aria-hidden="true"><use href="#fa-thumbtack"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-eye"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-copy"/></svg><svg class="fa-icon save-ic" aria-hidden="true"><use href="#fa-floppy-disk"/></svg></span></td>
+                      <td><strong>SSH_TUNNEL</strong></td>
+                      <td><code>ssh -L 5432:db.internal:5432 ops@bastion</code></td>
+                      <td><span class="act-row"><svg class="fa-icon pin-active" aria-hidden="true"><use href="#fa-thumbtack"/></svg><svg class="fa-icon" aria-hidden="true"><use href="#fa-copy"/></svg><svg class="fa-icon save-ic" aria-hidden="true"><use href="#fa-floppy-disk"/></svg></span></td>
                     </tr>
                     <tr>
                       <td><span class="mock-chk" aria-hidden="true"></span></td>
@@ -1084,7 +1084,7 @@
                   </thead>
                   <tbody>
                     <tr class="mock-row-overdue">
-                      <td><strong>Renovar secreto OAuth</strong></td>
+                      <td><strong>Renovar certificado TLS</strong></td>
                       <td>2026-12-20 09:00</td>
                       <td><span class="tag tag-red">Vencido</span></td>
                       <td><span class="act-row"><svg class="fa-icon complete-active" aria-hidden="true"><use href="#fa-circle-check"/></svg><span class="snooze-chip"><svg class="fa-icon" aria-hidden="true"><use href="#fa-clock"/></svg> +15m</span><svg class="fa-icon" aria-hidden="true"><use href="#fa-pen"/></svg></span></td>
@@ -1115,9 +1115,9 @@
 
         <div class="bento">
           <article class="card span-2">
-            <div class="card-icon"><svg class="fa-icon" aria-hidden="true"><use href="#fa-lock"/></svg></div>
-            <h3 data-i18n="f1_title">Proyectos, Credenciales y Acciones Rápidas</h3>
-            <p data-i18n="f1_desc">Guarda claves de entorno, URLs y comandos frecuentes por proyecto. Revela u oculta secretos al vuelo, cópialos en un clic o lánzalos directo en tu terminal o navegador.</p>
+            <div class="card-icon"><svg class="fa-icon" aria-hidden="true"><use href="#fa-terminal"/></svg></div>
+            <h3 data-i18n="f1_title">Comandos, Enlaces e Información Rápida</h3>
+            <p data-i18n="f1_desc">Guarda comandos frecuentes, rutas, URLs y datos de referencia por proyecto. Cópialos en un clic, ocúltalos visualmente en pantalla si hace falta o ábrelos directo en tu terminal o navegador.</p>
             <ul>
               <li><svg class="fa-icon check-ic" aria-hidden="true"><use href="#fa-check"/></svg><span data-i18n="f1_b1">Filas fijadas (Pinned) siempre visibles arriba con barra de acento azul</span></li>
               <li><svg class="fa-icon check-ic" aria-hidden="true"><use href="#fa-check"/></svg><span data-i18n="f1_b2">Buscador global instantáneo con Ctrl+K en todos tus proyectos</span></li>
@@ -1281,7 +1281,7 @@ poetry run pyinstaller setup.spec --clean</pre>
         nav_download: "Descargar",
         hero_badge: "Open Source GPL v3 · 100% Local con Mongita · Windows & Linux",
         hero_title: 'Tu centro de control local para <span class="gradient-text">proyectos, notas, diagramas e IA</span>',
-        hero_sub: "GNU Mau (Multipurpose Automation Utility) reúne credenciales seguras, comandos ejecutables, tareas Kanban, notas rápidas, un Baúl Markdown, diagramas inteligentes y recordatorios en una app de escritorio rápida y sin nube obligatoria.",
+        hero_sub: "GNU Mau (Multipurpose Automation Utility) reúne tus comandos frecuentes, enlaces y datos rápidos por proyecto, tareas Kanban, notas rápidas, un Baúl Markdown, diagramas inteligentes y recordatorios en una app de escritorio rápida y sin nube obligatoria.",
         cta_download: "Descargar v0.3.2 (Linux / Windows)",
         cta_explore: "Explorar interfaz interactiva",
         tab_project: "Proyecto",
@@ -1292,7 +1292,7 @@ poetry run pyinstaller setup.spec --clean</pre>
         tab_diagrams: "Diagramas",
         tab_reminders: "Recordatorios",
         lbl_project_prefix: "Proyecto:",
-        mock_secret_badge: "Secretos enmascarados + 1-clic terminal",
+        mock_secret_badge: "Copia en 1 clic + abrir terminal o navegador",
         mock_info_badge: "Orden estable con fijados arriba",
         mock_todo_badge: "Vista Lista + Tablero Kanban + Prioridades",
         mock_notes_badge: "Tarjetas rápidas en Mongita (colores + pin)",
@@ -1308,8 +1308,8 @@ poetry run pyinstaller setup.spec --clean</pre>
         feat_eyebrow: "Todo en un mismo espacio de trabajo",
         feat_title: "Diseñado para tu flujo diario de ingeniería",
         feat_sub: "Cada pestaña resuelve una parte concreta de tu trabajo técnico sin depender de servicios externos ni suscripciones.",
-        f1_title: "Proyectos, Credenciales y Acciones Rápidas",
-        f1_desc: "Guarda claves de entorno, URLs y comandos frecuentes por proyecto. Revela u oculta secretos al vuelo, cópialos en un clic o lánzalos directo en tu terminal o navegador.",
+        f1_title: "Comandos, Enlaces e Información Rápida",
+        f1_desc: "Guarda comandos frecuentes, rutas, URLs y datos de referencia por proyecto. Cópialos en un clic, ocúltalos visualmente en pantalla si hace falta o ábrelos directo en tu terminal o navegador.",
         f1_b1: "Filas fijadas (Pinned) siempre visibles arriba con barra de acento azul",
         f1_b2: "Buscador global instantáneo con Ctrl+K en todos tus proyectos",
         f1_b3: "Pestañas activables y ocultables desde Configuración",
@@ -1343,7 +1343,7 @@ poetry run pyinstaller setup.spec --clean</pre>
         nav_download: "Download",
         hero_badge: "Open Source GPL v3 · 100% Local with Mongita · Windows & Linux",
         hero_title: 'Your local control hub for <span class="gradient-text">projects, notes, diagrams &amp; AI</span>',
-        hero_sub: "GNU Mau (Multipurpose Automation Utility) unifies masked credentials, quick terminal commands, Kanban tasks, quick note cards, a Markdown Vault, smart diagrams and persistent reminders in a fast offline desktop app.",
+        hero_sub: "GNU Mau (Multipurpose Automation Utility) gathers frequent commands, quick links and project reference snippets, Kanban tasks, quick note cards, a Markdown Vault, smart diagrams and persistent reminders in a fast offline desktop app.",
         cta_download: "Download v0.3.2 (Linux / Windows)",
         cta_explore: "Explore interactive UI",
         tab_project: "Project",
@@ -1354,7 +1354,7 @@ poetry run pyinstaller setup.spec --clean</pre>
         tab_diagrams: "Diagrams",
         tab_reminders: "Reminders",
         lbl_project_prefix: "Project:",
-        mock_secret_badge: "Masked secrets + 1-click terminal launch",
+        mock_secret_badge: "1-click copy + launch terminal or browser",
         mock_info_badge: "Stable sorting with pinned rows on top",
         mock_todo_badge: "List View + Kanban Board + Priorities",
         mock_notes_badge: "Quick cards in Mongita (colors + pin)",
@@ -1370,8 +1370,8 @@ poetry run pyinstaller setup.spec --clean</pre>
         feat_eyebrow: "All in one focused workspace",
         feat_title: "Built for everyday engineering workflows",
         feat_sub: "Every tab solves a real slice of technical work without external cloud lock-in or subscriptions.",
-        f1_title: "Projects, Secrets & Quick Actions",
-        f1_desc: "Store environment keys, URLs and frequent commands per project. Reveal or mask secrets on demand, copy in one click, or launch directly in your terminal or browser.",
+        f1_title: "Commands, Links & Quick Reference",
+        f1_desc: "Save frequent commands, paths, URLs and quick reference data per project. Copy in one click, optionally mask values on screen, or launch them straight in your terminal or browser.",
         f1_b1: "Pinned records always stay on top with a clean blue accent stripe",
         f1_b2: "Instant Ctrl+K global search across all your projects",
         f1_b3: "Show or hide individual tabs right from Settings",

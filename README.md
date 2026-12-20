@@ -4,7 +4,7 @@
 
 # GNU Mau 😸🔧
 
-**GNU Mau** (Multipurpose Automation Utility) is a specialized productivity tool designed for **Backend Engineers and DevOps Professionals**. It provides a centralized hub to organize projects, store critical commands, manage credentials, and keep track of daily tasks through a streamlined, themeable interface.
+**GNU Mau** (Multipurpose Automation Utility) is a specialized productivity tool designed for **Backend Engineers and DevOps Professionals**. It provides a centralized hub to organize projects, save frequent commands, quick links and reference snippets, and keep track of daily tasks through a streamlined, themeable interface.
 
 🌐 **Landing Page / Web oficial:** [https://l337quez.github.io/GNU-MAU/](https://l337quez.github.io/GNU-MAU/) *(publicada desde [`docs/`](docs/index.html) vía GitHub Pages)*
 
@@ -14,7 +14,7 @@
 
 ### 📁 Project Management
 
-- **Centralized Info**: Store project-specific credentials, URLs, and documentation.
+- **Centralized Info**: Store project-specific commands, URLs, quick-reference snippets, and documentation.
 - **Embedded Terminal**: Execute project commands directly from the interface using quick-access terminal buttons.
 - **Quick Copy**: One-click copying for sensitive data like API keys or server IPs.
 
