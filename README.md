@@ -6,6 +6,8 @@
 
 **GNU Mau** (Multipurpose Automation Utility) is a specialized productivity tool designed for **Backend Engineers and DevOps Professionals**. It provides a centralized hub to organize projects, store critical commands, manage credentials, and keep track of daily tasks through a streamlined, themeable interface.
 
+🌐 **Landing Page / Web oficial:** [https://l337quez.github.io/GNU-MAU/](https://l337quez.github.io/GNU-MAU/) *(publicada desde [`docs/`](docs/index.html) vía GitHub Pages)*
+
 ---
 
 ## ✨ Key Features
