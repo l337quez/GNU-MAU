@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GNU Mau — Multipurpose Automation Utility (v0.3.2)</title>
+  <meta name="description" content="GNU Mau: centro de productividad 100% local para Backend e Ingeniería DevOps. Proyectos, credenciales, tareas Kanban, notas rápidas, baúl Markdown, diagramas inteligentes, recordatorios y MCP local." />
+  <link rel="icon" type="image/png" href="assets/mau-logo-alpha.png" />
+  <style>
+    :root {
+      --bg: #0b101b;
+      --bg-elev: #111827;
+      --bg-card: rgba(17, 24, 39, 0.78);
+      --bg-card-hover: rgba(30, 41, 59, 0.85);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(59, 130, 246, 0.45);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-soft: #cbd5e1;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --orange: #f59e0b;
+      --green: #10b981;
+      --red: #ef4444;
+      --pink: #ec4899;
+      --purple: #8b5cf6;
+      --radius: 14px;
+      --shadow: 0 22px 60px rgba(0, 0, 0, 0.45);
+      --mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+      --sans: 'Inter', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: var(--sans);
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(59, 130, 246, 0.18), transparent 70%),
+        radial-gradient(ellipse 45% 35% at 85% 15%, rgba(245, 158, 11, 0.08), transparent 70%),
+        linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 42px 42px, 42px 42px;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    .container { width: 100%; max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+
+    /* Navbar */
+    .nav-wrap {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: rgba(11, 16, 27, 0.80);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+    .brand img {
+      width: 36px;
+      height: 36px;
+      object-fit: contain;
+      filter: drop-shadow(0 4px 12px rgba(245, 158, 11, 0.25));
+    }
+    .version-pill {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.92rem;
+      color: var(--text-muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-actions { display: flex; align-items: center; gap: 10px; }
+
+    .lang-switch {
+      display: inline-flex;
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+    }
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .lang-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      padding: 10px 18px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      white-space: nowrap;
+    }
+    .btn-sm { padding: 7px 13px; font-size: 0.84rem; border-radius: 8px; }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      box-shadow: 0 8px 24px rgba(59, 130, 246, 0.30);
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+    }
+    .btn-ghost {
+      background: rgba(148, 163, 184, 0.09);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-ghost:hover {
+      background: rgba(148, 163, 184, 0.16);
+      border-color: rgba(148, 163, 184, 0.35);
+    }
+
+    /* Hero */
+    .hero { padding: 64px 0 42px; text-align: center; }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      font-size: 0.84rem;
+      margin-bottom: 22px;
+    }
+    .dot-pulse {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18);
+    }
+    .hero h1 {
+      font-size: clamp(2.1rem, 4.7vw, 3.6rem);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      max-width: 860px;
+      margin: 0 auto 18px;
+    }
+    .gradient-text {
+      background: linear-gradient(135deg, #60a5fa 0%, #3b82f6 45%, #fbbf24 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      font-size: clamp(1rem, 1.5vw, 1.18rem);
+      color: var(--text-muted);
+      max-width: 720px;
+      margin: 0 auto 28px;
+    }
+    .hero-ctas {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .trust-strip {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 44px;
+    }
+    .trust-chip {
+      font-size: 0.8rem;
+      color: var(--text-soft);
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-family: var(--mono);
+    }
+
+    /* Interactive App Mockup */
+    .app-window {
+      background: #141923;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      text-align: left;
+      max-width: 1040px;
+      margin: 0 auto;
+    }
+    .app-titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: #0f141d;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+    .win-dots { display: flex; gap: 7px; }
+    .win-dots span { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+    .win-dots span:nth-child(1) { background: #ef4444; }
+    .win-dots span:nth-child(2) { background: #f59e0b; }
+    .win-dots span:nth-child(3) { background: #10b981; }
+    .kbd-chip {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.10);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+    }
+    .app-body {
+      display: grid;
+      grid-template-columns: 62px 1fr;
+      min-height: 410px;
+    }
+    .app-rail {
+      background: #0f141d;
+      border-right: 1px solid var(--border);
+      padding: 12px 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .rail-circle {
+      width: 32px; height: 32px;
+      border-radius: 50%;
+      display: grid; place-items: center;
+      color: #94a3b8;
+      font-size: 0.85rem;
+      cursor: default;
+    }
+    .rail-circle.plus {
+      width: 36px; height: 36px;
+      background: rgba(148, 163, 184, 0.15);
+      color: #f8fafc;
+      font-weight: 700;
+    }
+    .rail-proj {
+      width: 44px; height: 44px;
+      border-radius: 8px;
+      display: grid; place-items: center;
+      background: rgba(148, 163, 184, 0.10);
+      border: 1px solid transparent;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text-soft);
+      cursor: pointer;
+    }
+    .rail-proj.active {
+      background: rgba(59, 130, 246, 0.24);
+      border-color: rgba(59, 130, 246, 0.65);
+    }
+    .rail-proj img { width: 32px; height: 32px; object-fit: contain; }
+    .rail-spacer { flex: 1; }
+    .rail-divider { width: 28px; height: 1px; background: rgba(148, 163, 184, 0.22); }
+
+    .app-main { display: flex; flex-direction: column; min-width: 0; }
+    .app-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 10px 14px 0;
+      background: #111620;
+      border-bottom: 1px solid var(--border);
+    }
+    .app-tab {
+      border: 1px solid transparent;
+      border-bottom: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 8px 13px;
+      border-radius: 8px 8px 0 0;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    .app-tab:hover { color: var(--text); background: rgba(148, 163, 184, 0.06); }
+    .app-tab.active {
+      background: #141923;
+      color: #60a5fa;
+      border-color: var(--border);
+      box-shadow: inset 0 2px 0 var(--accent);
+    }
+    .app-panel {
+      display: none;
+      padding: 18px 20px;
+      flex: 1;
+      min-width: 0;
+      overflow-x: auto;
+      animation: fadeUp 0.18s ease;
+    }
+    .app-panel.active { display: block; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .proj-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+    }
+    .proj-title span {
+      color: #93c5fd;
+      font-size: 0.76rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-right: 6px;
+    }
+    .mock-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .mock-table th, .mock-table td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    .mock-table th {
+      background: rgba(148, 163, 184, 0.08);
+      color: #93c5fd;
+      font-weight: 600;
+      font-size: 0.78rem;
+    }
+    .mock-row-pinned {
+      background: rgba(59, 130, 246, 0.10);
+      box-shadow: inset 3px 0 0 #3b82f6;
+    }
+    .mock-row-overdue {
+      background: rgba(239, 68, 68, 0.10);
+      box-shadow: inset 3px 0 0 #ef4444;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 600;
+    }
+    .tag-blue { background: rgba(59, 130, 246, 0.18); color: #93c5fd; }
+    .tag-green { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+    .tag-amber { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .tag-red { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+
+    .mock-kanban {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .kanban-col {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .kanban-col h4 {
+      font-size: 0.8rem;
+      color: var(--text-soft);
+      margin-bottom: 9px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .k-card {
+      background: #1e293b;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 0.8rem;
+      margin-bottom: 8px;
+    }
+    .k-card:last-child { margin-bottom: 0; }
+    .notes-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .note-card {
+      background: #1a2232;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      position: relative;
+      overflow: hidden;
+      font-size: 0.8rem;
+    }
+    .note-card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 4px;
+      background: var(--stripe, #3b82f6);
+    }
+    .note-card h4 { font-size: 0.86rem; margin-bottom: 5px; }
+    .note-card p { color: var(--text-muted); font-size: 0.77rem; }
+
+    .vault-split {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      gap: 12px;
+    }
+    .vault-files {
+      background: #0f141d;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      font-size: 0.8rem;
+    }
+    .vault-file {
+      padding: 6px 8px;
+      border-radius: 6px;
+      color: var(--text-soft);
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      margin-bottom: 4px;
+    }
+    .vault-file.active { background: rgba(59, 130, 246, 0.24); color: #fff; }
+    .vault-preview {
+      background: #0f141d;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 0.82rem;
+    }
+    .vault-preview code {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      color: #93c5fd;
+    }
+
+    .diagram-canvas {
+      background: #171c26;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      background-image:
+        linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    /* Sections */
+    section { padding: 72px 0; }
+    .section-head {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 44px;
+    }
+    .section-eyebrow {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #60a5fa;
+      margin-bottom: 10px;
+    }
+    .section-head h2 {
+      font-size: clamp(1.6rem, 3vw, 2.35rem);
+      letter-spacing: -0.025em;
+      margin-bottom: 12px;
+    }
+    .section-head p { color: var(--text-muted); font-size: 1rem; }
+
+    /* Bento Grid */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+    .bento > *, .split-grid > * { min-width: 0; }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(59, 130, 246, 0.45);
+      background: var(--bg-card-hover);
+    }
+    .card.span-2 { grid-column: span 2; }
+    .card-icon {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(59, 130, 246, 0.30);
+      color: #60a5fa;
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+      font-size: 1.05rem;
+    }
+    .card h3 { font-size: 1.08rem; margin-bottom: 8px; }
+    .card p { font-size: 0.9rem; color: var(--text-muted); }
+    .card ul {
+      list-style: none;
+      margin-top: 12px;
+      display: grid;
+      gap: 6px;
+      font-size: 0.85rem;
+      color: var(--text-soft);
+    }
+    .card ul li::before {
+      content: "✓ ";
+      color: var(--green);
+      font-weight: 700;
+    }
+
+    /* MCP & AI Split */
+    .split-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 28px;
+      align-items: center;
+    }
+    .code-box {
+      background: #0c111b;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      box-shadow: var(--shadow);
+    }
+    .code-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 14px;
+      background: rgba(148, 163, 184, 0.06);
+      border-bottom: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.76rem;
+    }
+    .code-body {
+      padding: 16px;
+      overflow-x: auto;
+      color: #e2e8f0;
+      line-height: 1.55;
+      white-space: pre;
+    }
+    .c-key { color: #93c5fd; }
+    .c-str { color: #6ee7b7; }
+    .c-warn { color: #fcd34d; }
+    .c-dim { color: #64748b; }
+
+    /* Install Tabs */
+    .install-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px;
+      max-width: 880px;
+      margin: 0 auto;
+    }
+    .install-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .install-tab {
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.08);
+      color: var(--text-soft);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .install-tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .install-pane { display: none; }
+    .install-pane.active { display: block; }
+    .copy-btn {
+      background: rgba(148, 163, 184, 0.14);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-size: 0.74rem;
+      cursor: pointer;
+      font-family: var(--sans);
+    }
+    .copy-btn:hover { background: rgba(59, 130, 246, 0.25); color: #fff; }
+
+    /* Themes strip */
+    .themes-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 24px;
+    }
+    .theme-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--text-soft);
+    }
+    .swatch {
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0 44px;
+      color: var(--text-muted);
+      font-size: 0.86rem;
+    }
+    .foot-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .foot-links { display: flex; gap: 18px; flex-wrap: wrap; }
+    .foot-links a:hover { color: var(--text); }
+
+    @media (max-width: 920px) {
+      .bento, .split-grid { grid-template-columns: 1fr; }
+      .card.span-2 { grid-column: span 1; }
+      .mock-kanban, .notes-grid, .vault-split { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 600px) {
+      .container { padding: 0 16px; }
+      .nav { gap: 10px; }
+      .brand { gap: 8px; font-size: 0.96rem; white-space: nowrap; flex-shrink: 0; }
+      .brand img { width: 30px; height: 30px; }
+      .nav-actions { gap: 6px; flex-shrink: 0; }
+      .lang-btn { padding: 4px 7px; font-size: 0.72rem; }
+      .btn-sm { padding: 6px 10px; font-size: 0.78rem; }
+      .app-body { grid-template-columns: 1fr; }
+      .app-rail {
+        flex-direction: row;
+        padding: 8px 12px;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        overflow-x: auto;
+      }
+      .rail-divider { width: 1px; height: 24px; }
+    }
+    @media (max-width: 540px) {
+      .nav-github { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navbar -->
+  <header class="nav-wrap">
+    <div class="container nav">
+      <a href="#top" class="brand">
+        <img src="assets/mau-logo-alpha.png" alt="GNU Mau Logo" />
+        <span>GNU Mau</span>
+        <span class="version-pill">v0.3.2</span>
+      </a>
+
+      <nav class="nav-links">
+        <a href="#features" data-i18n="nav_features">Funcionalidades</a>
+        <a href="#preview" data-i18n="nav_preview">Vista previa</a>
+        <a href="#mcp" data-i18n="nav_mcp">MCP &amp; IA</a>
+        <a href="#install" data-i18n="nav_install">Instalación</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-btn active" data-lang="es">ES</button>
+          <button class="lang-btn" data-lang="en">EN</button>
+        </div>
+        <a class="btn btn-ghost btn-sm nav-github" href="https://github.com/l337quez/GNU-MAU" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/l337quez/GNU-MAU/releases" target="_blank" rel="noopener" data-i18n="nav_download">Descargar</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-badge">
+          <span class="dot-pulse"></span>
+          <span data-i18n="hero_badge">Open Source GPL v3 · 100% Local con Mongita · Windows &amp; Linux</span>
+        </div>
+
+        <h1 data-i18n="hero_title">
+          Tu centro de control local para <span class="gradient-text">proyectos, notas, diagramas e IA</span>
+        </h1>
+
+        <p class="hero-sub" data-i18n="hero_sub">
+          GNU Mau (Multipurpose Automation Utility) reúne credenciales seguras, comandos ejecutables, tareas Kanban, notas rápidas, un Baúl Markdown, diagramas inteligentes y recordatorios en una app de escritorio rápida y sin nube obligatoria.
+        </p>
+
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="https://github.com/l337quez/GNU-MAU/releases" target="_blank" rel="noopener" data-i18n="cta_download">
+            Descargar v0.3.2 (Linux / Windows)
+          </a>
+          <a class="btn btn-ghost" href="#preview" data-i18n="cta_explore">
+            Explorar interfaz interactiva
+          </a>
+        </div>
+
+        <div class="trust-strip">
+          <span class="trust-chip">Python 3.11 + PySide6</span>
+          <span class="trust-chip">Mongita DB Local</span>
+          <span class="trust-chip">MCP Stdio + mau-ai CLI</span>
+          <span class="trust-chip">Ctrl+K Global Search</span>
+        </div>
+
+        <!-- Interactive App Mockup -->
+        <div id="preview" class="app-window" aria-label="GNU Mau Interactive UI Preview">
+          <div class="app-titlebar">
+            <div class="win-dots"><span></span><span></span><span></span></div>
+            <span>GNU Mau — Multipurpose Automation Utility</span>
+            <span class="kbd-chip">Ctrl+K</span>
+          </div>
+          <div class="app-body">
+            <aside class="app-rail" aria-hidden="true">
+              <div class="rail-circle">&gt;</div>
+              <div class="rail-circle plus">+</div>
+              <div class="rail-proj active" title="Backend API">
+                <img src="assets/mau-logo-alpha.png" alt="Project" />
+              </div>
+              <div class="rail-proj">INF</div>
+              <div class="rail-proj">DEV</div>
+              <div class="rail-spacer"></div>
+              <div class="rail-divider"></div>
+              <div class="rail-circle">⚙</div>
+              <div class="rail-circle">ⓘ</div>
+            </aside>
+
+            <div class="app-main">
+              <div class="app-tabs" role="tablist">
+                <button class="app-tab active" data-tab="project" data-i18n="tab_project">Proyecto</button>
+                <button class="app-tab" data-tab="info" data-i18n="tab_info">Información</button>
+                <button class="app-tab" data-tab="todo" data-i18n="tab_todo">Tareas</button>
+                <button class="app-tab" data-tab="notes" data-i18n="tab_notes">Notas</button>
+                <button class="app-tab" data-tab="vault" data-i18n="tab_vault">Baúl</button>
+                <button class="app-tab" data-tab="diagrams" data-i18n="tab_diagrams">Diagramas</button>
+                <button class="app-tab" data-tab="reminders" data-i18n="tab_reminders">Recordatorios</button>
+              </div>
+
+              <!-- Panel: Project / Info -->
+              <div class="app-panel active" id="panel-project">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-blue" data-i18n="mock_secret_badge">Secretos enmascarados + 1-clic terminal</span>
+                </div>
+                <table class="mock-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="col_key">Clave</th>
+                      <th data-i18n="col_value">Valor</th>
+                      <th data-i18n="col_actions">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="mock-row-pinned">
+                      <td><strong>PROD_API_KEY</strong> <span class="tag tag-blue">Pinned</span></td>
+                      <td><code>••••••••••••</code></td>
+                      <td>📌 &nbsp; 👁 &nbsp; 📋</td>
+                    </tr>
+                    <tr>
+                      <td><strong>DEPLOY_SSH</strong></td>
+                      <td><code>ssh ops@api.internal -p 2222</code></td>
+                      <td>📌 &nbsp; 📋 &nbsp; &gt;_</td>
+                    </tr>
+                    <tr>
+                      <td><strong>DOCS_SWAGGER</strong></td>
+                      <td><code>https://api.internal/docs</code></td>
+                      <td>📌 &nbsp; 📋 &nbsp; 🌐</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Panel: Info -->
+              <div class="app-panel" id="panel-info">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-blue" data-i18n="mock_info_badge">Orden estable con fijados arriba</span>
+                </div>
+                <table class="mock-table">
+                  <thead>
+                    <tr>
+                      <th>✓</th>
+                      <th data-i18n="col_key">Clave</th>
+                      <th data-i18n="col_value">Valor</th>
+                      <th data-i18n="col_actions">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="mock-row-pinned">
+                      <td>☑</td>
+                      <td><strong>DB_CLUSTER</strong></td>
+                      <td><code>pg-prod-01.internal:5432</code></td>
+                      <td>📌 &nbsp; 📋 &nbsp; 💾</td>
+                    </tr>
+                    <tr class="mock-row-pinned">
+                      <td>☐</td>
+                      <td><strong>REDIS_PASS</strong></td>
+                      <td><code>••••••••••••</code></td>
+                      <td>📌 &nbsp; 👁 &nbsp; 📋 &nbsp; 💾</td>
+                    </tr>
+                    <tr>
+                      <td>☐</td>
+                      <td><strong>GRAFANA_URL</strong></td>
+                      <td><code>https://metrics.internal</code></td>
+                      <td>📌 &nbsp; 📋 &nbsp; 🌐</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Panel: TODOs -->
+              <div class="app-panel" id="panel-todo">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-amber" data-i18n="mock_todo_badge">Vista Lista + Tablero Kanban + Prioridades</span>
+                </div>
+                <div class="mock-kanban">
+                  <div class="kanban-col">
+                    <h4><span>To Do</span><span>2</span></h4>
+                    <div class="k-card">
+                      <div><span class="tag tag-red">Highest</span></div>
+                      <div style="margin-top:6px;">Rotar certificados TLS ingress</div>
+                    </div>
+                    <div class="k-card">
+                      <div><span class="tag tag-blue">Low</span></div>
+                      <div style="margin-top:6px;">Actualizar runbook v0.3.2</div>
+                    </div>
+                  </div>
+                  <div class="kanban-col">
+                    <h4><span>In Progress</span><span>1</span></h4>
+                    <div class="k-card">
+                      <div><span class="tag tag-amber">Medium</span></div>
+                      <div style="margin-top:6px;">Configurar métricas OpenTelemetry</div>
+                    </div>
+                  </div>
+                  <div class="kanban-col">
+                    <h4><span>Done</span><span>1</span></h4>
+                    <div class="k-card">
+                      <div><span class="tag tag-green">Completed</span></div>
+                      <div style="margin-top:6px;">Migrar storage .txt → Baúl .md</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel: Notes -->
+              <div class="app-panel" id="panel-notes">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-green" data-i18n="mock_notes_badge">Tarjetas rápidas en Mongita (colores + pin)</span>
+                </div>
+                <div class="notes-grid">
+                  <div class="note-card" style="--stripe:#ef4444;">
+                    <h4>🔥 Hotfix Redis Cluster</h4>
+                    <p>Verificar maxmemory-policy volatile-lru antes del despliegue nocturno.</p>
+                  </div>
+                  <div class="note-card" style="--stripe:#3b82f6;">
+                    <h4>📌 Comandos K8s</h4>
+                    <p>kubectl rollout status deploy/api -n production --timeout=120s</p>
+                  </div>
+                  <div class="note-card" style="--stripe:#10b981;">
+                    <h4>✅ Checklist Release</h4>
+                    <p>Etiquetar versión, validar binarios Linux/Windows y publicar notas.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel: Vault -->
+              <div class="app-panel" id="panel-vault">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-blue" data-i18n="mock_vault_badge">Documentación pura en Markdown (.md)</span>
+                </div>
+                <div class="vault-split">
+                  <div class="vault-files">
+                    <div class="vault-file active">📄 architecture.md</div>
+                    <div class="vault-file">📄 runbook-deploy.md</div>
+                    <div class="vault-file">📄 incident-log.md</div>
+                  </div>
+                  <div class="vault-preview">
+                    <strong># Architecture Overview</strong>
+                    <p style="color:var(--text-muted); margin:6px 0 8px;">Editor Markdown con vista previa en vivo, buscador en contenido y selección múltiple.</p>
+                    <code>```bash<br/>podman compose up -d --build<br/>```</code>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Panel: Diagrams -->
+              <div class="app-panel" id="panel-diagrams">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-blue" data-i18n="mock_diag_badge">Conectores movibles · Auto-ruta · Ortogonal / Curva</span>
+                </div>
+                <div class="diagram-canvas">
+                  <svg viewBox="0 0 640 160" width="100%" height="150" role="img" aria-label="Diagram preview">
+                    <path d="M 155 45 L 220 45 Q 230 45 230 55 L 230 105 Q 230 115 240 115 L 430 115" fill="none" stroke="#3b82f6" stroke-width="2.5" />
+                    <path d="M 155 45 L 250 45" fill="none" stroke="#10b981" stroke-width="2.5" />
+                    <path d="M 380 45 L 430 45" fill="none" stroke="#10b981" stroke-width="2.5" />
+                    <circle cx="330" cy="115" r="5" fill="#ffffff" stroke="#3b82f6" stroke-width="2" />
+                    <rect x="20" y="22" width="135" height="46" rx="8" fill="#1e293b" stroke="#64748b" />
+                    <text x="87" y="50" text-anchor="middle" fill="#f8fafc" font-size="12" font-family="sans-serif">API Gateway</text>
+                    <rect x="250" y="22" width="130" height="46" rx="8" fill="#1e293b" stroke="#64748b" />
+                    <text x="315" y="50" text-anchor="middle" fill="#f8fafc" font-size="12" font-family="sans-serif">Auth Service</text>
+                    <rect x="430" y="22" width="150" height="46" rx="8" fill="#1e293b" stroke="#64748b" />
+                    <text x="505" y="50" text-anchor="middle" fill="#f8fafc" font-size="12" font-family="sans-serif">Worker Queue</text>
+                    <rect x="430" y="92" width="150" height="46" rx="8" fill="#1e293b" stroke="#3b82f6" />
+                    <text x="505" y="120" text-anchor="middle" fill="#93c5fd" font-size="12" font-family="sans-serif">Postgres DB</text>
+                  </svg>
+                </div>
+              </div>
+
+              <!-- Panel: Reminders -->
+              <div class="app-panel" id="panel-reminders">
+                <div class="panel-header">
+                  <div class="proj-title"><span data-i18n="lbl_project_prefix">Proyecto:</span>Backend API Platform</div>
+                  <span class="tag tag-red" data-i18n="mock_rem_badge">Avisos persistentes en KDE Plasma &amp; Windows</span>
+                </div>
+                <table class="mock-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="col_title">Título</th>
+                      <th data-i18n="col_due">Fecha y hora</th>
+                      <th data-i18n="col_status">Estado</th>
+                      <th data-i18n="col_actions">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="mock-row-overdue">
+                      <td><strong>Renovar secreto OAuth</strong></td>
+                      <td>2026-12-20 09:00</td>
+                      <td><span class="tag tag-red">Vencido</span></td>
+                      <td>✓ &nbsp; 🕒 +15m &nbsp; ✎</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Backup semanal Mongita</strong></td>
+                      <td>2026-12-21 18:00</td>
+                      <td><span class="tag tag-blue">Semanal</span></td>
+                      <td>✓ &nbsp; 🕒 &nbsp; ✎</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Bento Grid -->
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-eyebrow" data-i18n="feat_eyebrow">Todo en un mismo espacio de trabajo</div>
+          <h2 data-i18n="feat_title">Diseñado para tu flujo diario de ingeniería</h2>
+          <p data-i18n="feat_sub">Cada pestaña resuelve una parte concreta de tu trabajo técnico sin depender de servicios externos ni suscripciones.</p>
+        </div>
+
+        <div class="bento">
+          <article class="card span-2">
+            <div class="card-icon">🔐</div>
+            <h3 data-i18n="f1_title">Proyectos, Credenciales y Acciones Rápidas</h3>
+            <p data-i18n="f1_desc">Guarda claves de entorno, URLs y comandos frecuentes por proyecto. Revela u oculta secretos al vuelo, cópialos en un clic o lánzalos directo en tu terminal o navegador.</p>
+            <ul>
+              <li data-i18n="f1_b1">Filas fijadas (Pinned) siempre visibles arriba con barra de acento azul</li>
+              <li data-i18n="f1_b2">Buscador global instantáneo con Ctrl+K en todos tus proyectos</li>
+              <li data-i18n="f1_b3">Pestañas activables y ocultables desde Configuración</li>
+            </ul>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">✅</div>
+            <h3 data-i18n="f2_title">Tareas Lista + Kanban</h3>
+            <p data-i18n="f2_desc">Alterna entre vista clásica y tablero drag &amp; drop con columnas personalizables, prioridades (Lowest a Highest) y filtro por columna.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">🗒️</div>
+            <h3 data-i18n="f3_title">Notas Rápidas &amp; Baúl Markdown</h3>
+            <p data-i18n="f3_desc">Notas rápidas tipo tarjeta en Mongita (fijables y con 7 acentos de color incluido rojo) separadas de tu documentación .md en el Baúl con vista previa en vivo.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">🕸️</div>
+            <h3 data-i18n="f4_title">Diagramas y Mapas Mentales</h3>
+            <p data-i18n="f4_desc">Editor de nodos offline (arquitectura, tablas DB, flujo y mapas mentales) con conectores arrastrables, botón Auto-ruta, Organizar, modo Curva/Ortogonal y exportado PNG.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">⏰</div>
+            <h3 data-i18n="f5_title">Recordatorios Multiplataforma</h3>
+            <p data-i18n="f5_desc">Programa avisos únicos o recurrentes con Snooze (+15 min, +1 h, +1 día) y notificaciones persistentes en la campanita de KDE Plasma y Windows.</p>
+          </article>
+        </div>
+
+        <div class="themes-row" aria-label="Included themes">
+          <span class="theme-pill"><span class="swatch" style="background:#f8fafc;"></span>Light Theme</span>
+          <span class="theme-pill"><span class="swatch" style="background:#1e1e1e;"></span>Dark Theme</span>
+          <span class="theme-pill"><span class="swatch" style="background:#1a1b26;"></span>Tokyo Night</span>
+          <span class="theme-pill"><span class="swatch" style="background:#e2e8f0;"></span>Arctic Mist</span>
+          <span class="theme-pill"><span class="swatch" style="background:#fdf6e3;"></span>Solarized Light</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- MCP & AI Integration -->
+    <section id="mcp">
+      <div class="container split-grid">
+        <div>
+          <div class="section-eyebrow" data-i18n="mcp_eyebrow">Integración con IA segura</div>
+          <h2 style="font-size:clamp(1.6rem,3vw,2.2rem); margin-bottom:14px;" data-i18n="mcp_title">MCP local por Stdio + CLI <code style="font-family:var(--mono); color:#93c5fd;">mau-ai</code></h2>
+          <p style="color:var(--text-muted); margin-bottom:16px;" data-i18n="mcp_desc">
+            Conecta tus agentes (Orca, Antigravity, Claude o Gemini) directamente a tu base local sin abrir puertos ni depender de la nube.
+          </p>
+          <ul style="list-style:none; display:grid; gap:10px; color:var(--text-soft); font-size:0.92rem;">
+            <li data-i18n="mcp_b1">✓ <strong>Sin adivinar proyectos:</strong> si no indicas el proyecto, el servidor devuelve <code>needs_project</code> para preguntarte antes de guardar.</li>
+            <li data-i18n="mcp_b2">✓ <strong>Notas rápidas vs. Baúl:</strong> crea tarjetas rápidas en <code>db.notes</code> o documentos <code>.md</code> en el Baúl de forma explícita.</li>
+            <li data-i18n="mcp_b3">✓ <strong>Interruptor maestro:</strong> desactiva o activa toda escritura externa desde Configuración en un clic.</li>
+          </ul>
+        </div>
+
+        <div class="code-box">
+          <div class="code-head">
+            <span>mcp_config.json · stdio</span>
+            <button class="copy-btn" data-copy="mcp-json">Copiar</button>
+          </div>
+          <pre class="code-body" id="mcp-json">{
+  <span class="c-key">"mcpServers"</span>: {
+    <span class="c-key">"gnu-mau"</span>: {
+      <span class="c-key">"command"</span>: <span class="c-str">"python3"</span>,
+      <span class="c-key">"args"</span>: [<span class="c-str">"/ruta/a/GNU-MAU/mau_mcp.py"</span>],
+      <span class="c-key">"env"</span>: {
+        <span class="c-key">"GNU_MAU_DATA_DIR"</span>: <span class="c-str">"/ruta/a/datos"</span>,
+        <span class="c-key">"GNU_MAU_CONFIG_DIR"</span>: <span class="c-str">"/home/usuario/.myapp"</span>
+      }
+    }
+  }
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Installation -->
+    <section id="install">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-eyebrow" data-i18n="inst_eyebrow">Puesta en marcha</div>
+          <h2 data-i18n="inst_title">Ejecútalo en Linux o Windows en segundos</h2>
+          <p data-i18n="inst_sub">Elige entre los binarios compilados en Releases, el contenedor Podman/Docker o ejecución directa con Poetry.</p>
+        </div>
+
+        <div class="install-card">
+          <div class="install-tabs" role="tablist">
+            <button class="install-tab active" data-install="linux-bin">Linux (Binario / Podman)</button>
+            <button class="install-tab" data-install="poetry">Desarrollo (Poetry)</button>
+            <button class="install-tab" data-install="windows">Windows (.exe / Build)</button>
+          </div>
+
+          <div class="install-pane active" id="inst-linux-bin">
+            <div class="code-box">
+              <div class="code-head">
+                <span>bash</span>
+                <button class="copy-btn" data-copy="cmd-linux">Copiar</button>
+              </div>
+              <pre class="code-body" id="cmd-linux"><span class="c-dim"># Opción 1: ejecutar el binario standalone de Releases</span>
+chmod +x gnu-mau
+./gnu-mau
+
+<span class="c-dim"># Opción 2: levantar en contenedor con Podman/Docker</span>
+./start.sh</pre>
+            </div>
+          </div>
+
+          <div class="install-pane" id="inst-poetry">
+            <div class="code-box">
+              <div class="code-head">
+                <span>Python 3.11 + Poetry</span>
+                <button class="copy-btn" data-copy="cmd-poetry">Copiar</button>
+              </div>
+              <pre class="code-body" id="cmd-poetry">git clone https://github.com/l337quez/GNU-MAU.git
+cd GNU-MAU
+poetry install
+poetry run python main.py</pre>
+            </div>
+          </div>
+
+          <div class="install-pane" id="inst-windows">
+            <div class="code-box">
+              <div class="code-head">
+                <span>PowerShell</span>
+                <button class="copy-btn" data-copy="cmd-win">Copiar</button>
+              </div>
+              <pre class="code-body" id="cmd-win"><span class="c-dim"># Ejecutar desde código fuente o compilar GNU Mau.exe</span>
+poetry install
+poetry run python main.py
+poetry run pyinstaller setup.spec --clean</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <div>
+        <strong>GNU Mau</strong> · v0.3.2 · <span data-i18n="foot_license">Licencia GNU GPL v3 · Hecho por l337quez</span>
+      </div>
+      <div class="foot-links">
+        <a href="https://github.com/l337quez/GNU-MAU" target="_blank" rel="noopener" data-i18n="foot_repo">Repositorio GitHub</a>
+        <a href="https://github.com/l337quez/GNU-MAU/releases" target="_blank" rel="noopener" data-i18n="foot_releases">Releases</a>
+        <a href="#top" data-i18n="foot_top">Volver arriba</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const I18N = {
+      es: {
+        nav_features: "Funcionalidades",
+        nav_preview: "Vista previa",
+        nav_mcp: "MCP & IA",
+        nav_install: "Instalación",
+        nav_download: "Descargar",
+        hero_badge: "Open Source GPL v3 · 100% Local con Mongita · Windows & Linux",
+        hero_title: 'Tu centro de control local para <span class="gradient-text">proyectos, notas, diagramas e IA</span>',
+        hero_sub: "GNU Mau (Multipurpose Automation Utility) reúne credenciales seguras, comandos ejecutables, tareas Kanban, notas rápidas, un Baúl Markdown, diagramas inteligentes y recordatorios en una app de escritorio rápida y sin nube obligatoria.",
+        cta_download: "Descargar v0.3.2 (Linux / Windows)",
+        cta_explore: "Explorar interfaz interactiva",
+        tab_project: "Proyecto",
+        tab_info: "Información",
+        tab_todo: "Tareas",
+        tab_notes: "Notas",
+        tab_vault: "Baúl",
+        tab_diagrams: "Diagramas",
+        tab_reminders: "Recordatorios",
+        lbl_project_prefix: "Proyecto:",
+        mock_secret_badge: "Secretos enmascarados + 1-clic terminal",
+        mock_info_badge: "Orden estable con fijados arriba",
+        mock_todo_badge: "Vista Lista + Tablero Kanban + Prioridades",
+        mock_notes_badge: "Tarjetas rápidas en Mongita (colores + pin)",
+        mock_vault_badge: "Documentación pura en Markdown (.md)",
+        mock_diag_badge: "Conectores movibles · Auto-ruta · Ortogonal / Curva",
+        mock_rem_badge: "Avisos persistentes en KDE Plasma & Windows",
+        col_key: "Clave",
+        col_value: "Valor",
+        col_actions: "Acciones",
+        col_title: "Título",
+        col_due: "Fecha y hora",
+        col_status: "Estado",
+        feat_eyebrow: "Todo en un mismo espacio de trabajo",
+        feat_title: "Diseñado para tu flujo diario de ingeniería",
+        feat_sub: "Cada pestaña resuelve una parte concreta de tu trabajo técnico sin depender de servicios externos ni suscripciones.",
+        f1_title: "Proyectos, Credenciales y Acciones Rápidas",
+        f1_desc: "Guarda claves de entorno, URLs y comandos frecuentes por proyecto. Revela u oculta secretos al vuelo, cópialos en un clic o lánzalos directo en tu terminal o navegador.",
+        f1_b1: "Filas fijadas (Pinned) siempre visibles arriba con barra de acento azul",
+        f1_b2: "Buscador global instantáneo con Ctrl+K en todos tus proyectos",
+        f1_b3: "Pestañas activables y ocultables desde Configuración",
+        f2_title: "Tareas Lista + Kanban",
+        f2_desc: "Alterna entre vista clásica y tablero drag & drop con columnas personalizables, prioridades (Lowest a Highest) y filtro por columna.",
+        f3_title: "Notas Rápidas & Baúl Markdown",
+        f3_desc: "Notas rápidas tipo tarjeta en Mongita (fijables y con 7 acentos de color incluido rojo) separadas de tu documentación .md en el Baúl con vista previa en vivo.",
+        f4_title: "Diagramas y Mapas Mentales",
+        f4_desc: "Editor de nodos offline (arquitectura, tablas DB, flujo y mapas mentales) con conectores arrastrables, botón Auto-ruta, Organizar, modo Curva/Ortogonal y exportado PNG.",
+        f5_title: "Recordatorios Multiplataforma",
+        f5_desc: "Programa avisos únicos o recurrentes con Snooze (+15 min, +1 h, +1 día) y notificaciones persistentes en la campanita de KDE Plasma y Windows.",
+        mcp_eyebrow: "Integración con IA segura",
+        mcp_title: 'MCP local por Stdio + CLI <code style="font-family:var(--mono); color:#93c5fd;">mau-ai</code>',
+        mcp_desc: "Conecta tus agentes (Orca, Antigravity, Claude o Gemini) directamente a tu base local sin abrir puertos ni depender de la nube.",
+        mcp_b1: '✓ <strong>Sin adivinar proyectos:</strong> si no indicas el proyecto, el servidor devuelve <code>needs_project</code> para preguntarte antes de guardar.',
+        mcp_b2: '✓ <strong>Notas rápidas vs. Baúl:</strong> crea tarjetas rápidas en <code>db.notes</code> o documentos <code>.md</code> en el Baúl de forma explícita.',
+        mcp_b3: "✓ <strong>Interruptor maestro:</strong> desactiva o activa toda escritura externa desde Configuración en un clic.",
+        inst_eyebrow: "Puesta en marcha",
+        inst_title: "Ejecútalo en Linux o Windows en segundos",
+        inst_sub: "Elige entre los binarios compilados en Releases, el contenedor Podman/Docker o ejecución directa con Poetry.",
+        foot_license: "Licencia GNU GPL v3 · Hecho por l337quez",
+        foot_repo: "Repositorio GitHub",
+        foot_releases: "Releases",
+        foot_top: "Volver arriba"
+      },
+      en: {
+        nav_features: "Features",
+        nav_preview: "Preview",
+        nav_mcp: "MCP & AI",
+        nav_install: "Install",
+        nav_download: "Download",
+        hero_badge: "Open Source GPL v3 · 100% Local with Mongita · Windows & Linux",
+        hero_title: 'Your local control hub for <span class="gradient-text">projects, notes, diagrams &amp; AI</span>',
+        hero_sub: "GNU Mau (Multipurpose Automation Utility) unifies masked credentials, quick terminal commands, Kanban tasks, quick note cards, a Markdown Vault, smart diagrams and persistent reminders in a fast offline desktop app.",
+        cta_download: "Download v0.3.2 (Linux / Windows)",
+        cta_explore: "Explore interactive UI",
+        tab_project: "Project",
+        tab_info: "Information",
+        tab_todo: "TODO",
+        tab_notes: "Notes",
+        tab_vault: "Vault",
+        tab_diagrams: "Diagrams",
+        tab_reminders: "Reminders",
+        lbl_project_prefix: "Project:",
+        mock_secret_badge: "Masked secrets + 1-click terminal launch",
+        mock_info_badge: "Stable sorting with pinned rows on top",
+        mock_todo_badge: "List View + Kanban Board + Priorities",
+        mock_notes_badge: "Quick cards in Mongita (colors + pin)",
+        mock_vault_badge: "Pure Markdown documentation (.md)",
+        mock_diag_badge: "Draggable connectors · Auto-Route · Orthogonal / Curve",
+        mock_rem_badge: "Persistent alerts in KDE Plasma & Windows",
+        col_key: "Key",
+        col_value: "Value",
+        col_actions: "Actions",
+        col_title: "Title",
+        col_due: "Due date",
+        col_status: "Status",
+        feat_eyebrow: "All in one focused workspace",
+        feat_title: "Built for everyday engineering workflows",
+        feat_sub: "Every tab solves a real slice of technical work without external cloud lock-in or subscriptions.",
+        f1_title: "Projects, Secrets & Quick Actions",
+        f1_desc: "Store environment keys, URLs and frequent commands per project. Reveal or mask secrets on demand, copy in one click, or launch directly in your terminal or browser.",
+        f1_b1: "Pinned records always stay on top with a clean blue accent stripe",
+        f1_b2: "Instant Ctrl+K global search across all your projects",
+        f1_b3: "Show or hide individual tabs right from Settings",
+        f2_title: "List + Kanban Tasks",
+        f2_desc: "Switch seamlessly between classic lists and a drag-and-drop board with custom columns, priority levels (Lowest to Highest) and column filters.",
+        f3_title: "Quick Notes & Markdown Vault",
+        f3_desc: "Mongita quick note cards (pinnable with 7 color accents including red) cleanly separated from pure .md files in your Vault with live preview.",
+        f4_title: "Smart Diagrams & Mind Maps",
+        f4_desc: "Offline node editor (architecture, DB schemas, flowcharts & mind maps) with draggable connectors, Auto-Route, Arrange, Curved/Orthogonal paths and PNG export.",
+        f5_title: "Cross-Platform Reminders",
+        f5_desc: "Schedule one-shot or recurring reminders with quick Snooze (+15m, +1h, +1d) and persistent system notifications on KDE Plasma and Windows.",
+        mcp_eyebrow: "Safe AI integration",
+        mcp_title: 'Local Stdio MCP + <code style="font-family:var(--mono); color:#93c5fd;">mau-ai</code> CLI',
+        mcp_desc: "Connect your agents (Orca, Antigravity, Claude or Gemini) straight to your local database with zero open ports or cloud dependency.",
+        mcp_b1: '✓ <strong>Never guesses projects:</strong> if you omit the project, the server returns <code>needs_project</code> so the agent asks you before writing.',
+        mcp_b2: '✓ <strong>Quick notes vs. Vault:</strong> explicitly stores quick cards in <code>db.notes</code> or <code>.md</code> docs in your Vault.',
+        mcp_b3: "✓ <strong>Master switch:</strong> toggle all external AI writes on or off from Settings in one click.",
+        inst_eyebrow: "Quick start",
+        inst_title: "Run on Linux or Windows in seconds",
+        inst_sub: "Pick standalone Release binaries, the Podman/Docker setup or run directly from source with Poetry.",
+        foot_license: "GNU GPL v3 License · Built by l337quez",
+        foot_repo: "GitHub Repository",
+        foot_releases: "Releases",
+        foot_top: "Back to top"
+      }
+    };
+
+    function applyLang(lang) {
+      const dict = I18N[lang] || I18N.es;
+      document.documentElement.lang = lang;
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key] !== undefined) el.innerHTML = dict[key];
+      });
+      document.querySelectorAll(".lang-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.lang === lang);
+      });
+    }
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.addEventListener("click", () => applyLang(btn.dataset.lang));
+    });
+
+    document.querySelectorAll(".app-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.tab;
+        document.querySelectorAll(".app-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document.querySelectorAll(".app-panel").forEach((p) => {
+          p.classList.toggle("active", p.id === `panel-${target}`);
+        });
+      });
+    });
+
+    document.querySelectorAll(".install-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const target = tab.dataset.install;
+        document.querySelectorAll(".install-tab").forEach((t) => t.classList.toggle("active", t === tab));
+        document.querySelectorAll(".install-pane").forEach((p) => {
+          p.classList.toggle("active", p.id === `inst-${target}`);
+        });
+      });
+    });
+
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pre = document.getElementById(btn.dataset.copy);
+        if (!pre) return;
+        try {
+          await navigator.clipboard.writeText(pre.innerText);
+          const prev = btn.textContent;
+          btn.textContent = "✓";
+          setTimeout(() => { btn.textContent = prev; }, 1400);
+        } catch (_) {}
+      });
+    });
+  </script>
+</body>
+</html>
