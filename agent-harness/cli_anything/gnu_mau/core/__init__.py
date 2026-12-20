@@ -130,15 +130,16 @@ def update_project(project_id, name=None, description=None, icon_path=None,
 
 
 def delete_project(project_id, db_path=None):
-    """Delete a project and its related todos from the database.
+    """Delete a project and its related todos and reminders from the database.
 
     Does **not** remove on-disk files (notes / diagrams).
     """
     db = get_db(db_path)
     oid = ObjectId(project_id) if isinstance(project_id, str) else project_id
     db.projects.delete_one({"_id": oid})
-    # Delete related todos
+    # Delete related todos and reminders
     db.todos.delete_many({"project_id": str(project_id)})
+    db.reminders.delete_many({"project_id": str(project_id)})
     return {"deleted": str(project_id)}
 
 

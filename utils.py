@@ -1,5 +1,5 @@
 import re
-import sys, os, subprocess, webbrowser
+import sys, os, subprocess, webbrowser, shlex
 import html
 import json
 from PySide6.QtCore import Qt, QSize, QRectF
@@ -7,6 +7,9 @@ from PySide6.QtGui import QTextCursor, QTextCharFormat, QTextBlockFormat, QPaint
 from PySide6.QtWidgets import QCheckBox, QWidget, QHBoxLayout, QPushButton, QApplication
 
 SECRET_MASK = "••••••••••••"
+OPTIONAL_TAB_KEYS = ("information", "todo", "note", "vault", "diagram", "reminders")
+DEFAULT_VISIBLE_TABS = {k: True for k in OPTIONAL_TAB_KEYS}
+
 ACTION_ICON_MAP: dict[str, str] = {
     "pin": "thumbtack",
     "reveal": "eye",
@@ -14,7 +17,20 @@ ACTION_ICON_MAP: dict[str, str] = {
     "save": "floppy-disk",
     "terminal": "terminal",
     "browser": "globe",
+    "complete": "circle-check",
+    "snooze": "clock",
+    "edit": "pen",
 }
+
+
+def normalize_visible_tabs(raw) -> dict[str, bool]:
+    """Normalize optional tab visibility dict, returning a fresh copy."""
+    result = dict(DEFAULT_VISIBLE_TABS)
+    if isinstance(raw, dict):
+        for key in OPTIONAL_TAB_KEYS:
+            if key in raw and raw[key] is not None:
+                result[key] = bool(raw[key])
+    return result
 
 # Optional dotenv import so the app can start even if python-dotenv
 # is not yet installed in the active environment.
@@ -179,7 +195,9 @@ def style_table_action_button(
         is_dark = is_widget_dark(btn)
 
     icon_name = "eye-slash" if role == "reveal" and is_active else ACTION_ICON_MAP[role]
-    if is_active and role in ("pin", "reveal"):
+    if is_active and role == "complete":
+        color = "#4CAF50"
+    elif is_active and role in ("pin", "reveal"):
         color = "#3b82f6"
     else:
         color = "#94a3b8" if is_dark else "#64748b"
@@ -370,6 +388,7 @@ def load_config():
         "sidebar_collapsed": False,
         "db_name": "projects_db",
         "language": "en",
+        "visible_tabs": dict(DEFAULT_VISIBLE_TABS),
     }
     path = get_config_path()
     if not os.path.exists(path):
@@ -392,7 +411,8 @@ def load_config():
                 data["theme"] = normalize_theme(data.get("theme"))
 
             for k, v in defaults.items():
-                data.setdefault(k, v)
+                data.setdefault(k, dict(v) if isinstance(v, dict) else v)
+            data["visible_tabs"] = normalize_visible_tabs(data.get("visible_tabs"))
             return data
     except Exception as e:
         print(f"Error loading config from {path}: {e}")
@@ -402,12 +422,13 @@ def load_config():
 def save_config(updates):
     """
     Update configuration keys and persist to disk.
-    Always normalizes the theme name if provided.
+    Always normalizes the theme name and visible_tabs if provided.
     """
     current = load_config()
     current.update(updates)
     if "theme" in current:
         current["theme"] = normalize_theme(current["theme"])
+    current["visible_tabs"] = normalize_visible_tabs(current.get("visible_tabs"))
 
     path = get_config_path()
     try:
@@ -482,26 +503,27 @@ def open_system_terminal(command):
     """
     try:
         if is_windows():
-            subprocess.Popen(f'start cmd /k "{command}"', shell=True)
+            subprocess.Popen(f'start "" cmd /k {command}', shell=True)
             return True
 
         if is_macos():
-            escaped = command.replace('"', '\\"')
+            escaped = command.replace("\\", "\\\\").replace('"', '\\"')
             subprocess.Popen([
                 "osascript", "-e",
                 f'tell application "Terminal" to do script "{escaped}" activate'
             ])
             return True
 
-        # Linux: try common terminal emulators
+        # Linux: pass bash -lc arguments directly to avoid single-quote breakage
+        bash_script = f"{command}; exec bash"
         terminals = [
-            ["x-terminal-emulator", "-e", f"bash -c '{command}; exec bash'"],
-            ["gnome-terminal", "--", "bash", "-c", f"{command}; exec bash"],
-            ["konsole", "-e", "bash", "-c", f"{command}; exec bash"],
-            ["xfce4-terminal", "-e", f"bash -c '{command}; exec bash'"],
-            ["alacritty", "-e", "bash", "-c", f"{command}; exec bash"],
-            ["kitty", "bash", "-c", f"{command}; exec bash"],
-            ["xterm", "-e", f"bash -c '{command}; exec bash'"],
+            ["x-terminal-emulator", "-e", "bash", "-lc", bash_script],
+            ["gnome-terminal", "--", "bash", "-lc", bash_script],
+            ["konsole", "-e", "bash", "-lc", bash_script],
+            ["xfce4-terminal", "--command", f"bash -lc {shlex.quote(bash_script)}"],
+            ["alacritty", "-e", "bash", "-lc", bash_script],
+            ["kitty", "bash", "-lc", bash_script],
+            ["xterm", "-e", "bash", "-lc", bash_script],
         ]
         for term_cmd in terminals:
             try:
@@ -636,12 +658,30 @@ class VisibleCheckBox(QCheckBox):
 
     BOX_SIZE = 16
 
+    def _effective_icon_size(self):
+        if self.icon().isNull():
+            return QSize(0, 0)
+        size = self.iconSize()
+        if not size.isValid() or size.isEmpty():
+            return QSize(14, 14)
+        return size
+
     def sizeHint(self):
         fm = self.fontMetrics()
         text = self.text()
-        if not text:
+        icon_size = self._effective_icon_size()
+        has_icon = icon_size.width() > 0
+
+        if not text and not has_icon:
             return QSize(self.BOX_SIZE + 4, self.BOX_SIZE + 4)
-        return QSize(self.BOX_SIZE + 8 + fm.horizontalAdvance(text) + 4, max(self.BOX_SIZE + 4, fm.height() + 4))
+
+        width = self.BOX_SIZE + 4
+        if has_icon:
+            width += 6 + icon_size.width()
+        if text:
+            width += (5 if has_icon else 7) + fm.horizontalAdvance(text)
+        height = max(self.BOX_SIZE + 4, fm.height() + 4, icon_size.height() + 4)
+        return QSize(width + 4, height)
 
     def hitButton(self, pos):
         return self.rect().contains(pos)
@@ -649,10 +689,16 @@ class VisibleCheckBox(QCheckBox):
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        if not self.isEnabled():
+            painter.setOpacity(0.55)
 
         box = float(self.BOX_SIZE)
         text = self.text()
-        x = 2.0 if text else max(0.0, (self.width() - box) / 2.0)
+        icon = self.icon()
+        icon_size = self._effective_icon_size()
+        has_icon = not icon.isNull() and icon_size.width() > 0
+
+        x = 2.0 if (text or has_icon) else max(0.0, (self.width() - box) / 2.0)
         y = max(0.0, (self.height() - box) / 2.0)
         rect = QRectF(x, y, box, box)
 
@@ -675,11 +721,17 @@ class VisibleCheckBox(QCheckBox):
             painter.setBrush(QColor(128, 128, 128, 22))
             painter.drawRoundedRect(rect, 3.5, 3.5)
 
+        cursor_x = int(x + box + 7)
+        if has_icon:
+            pix = icon.pixmap(icon_size)
+            icon_y = max(0, (self.height() - icon_size.height()) // 2)
+            painter.drawPixmap(cursor_x, icon_y, pix)
+            cursor_x += icon_size.width() + 5
+
         if text:
             painter.setPen(self.palette().color(QPalette.WindowText))
-            text_x = int(x + box + 7)
             painter.drawText(
-                text_x, 0, max(0, self.width() - text_x), self.height(),
+                cursor_x, 0, max(0, self.width() - cursor_x), self.height(),
                 Qt.AlignVCenter | Qt.AlignLeft, text,
             )
 

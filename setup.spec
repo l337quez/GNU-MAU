@@ -30,6 +30,8 @@ a = Analysis(
         'kanban_view',
         'notes_cards_view',
         'mindmap_builder',
+        'project_reminder_tab',
+        'project_vault_tab',
     ],
     hookspath=[],
     hooksconfig={},

@@ -1,6 +1,6 @@
 # pyside imports
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton, QHBoxLayout, 
-                               QFileDialog, QTextEdit, QGroupBox, QCheckBox, QComboBox,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton, QHBoxLayout,
+                               QGridLayout, QFileDialog, QTextEdit, QGroupBox, QCheckBox, QComboBox,
                                QApplication)
 from PySide6.QtCore import Slot, QTimer, Qt, QProcess, QSize
 from pacmanprogress import Pacman
@@ -11,12 +11,79 @@ from reusable_progress import CustomProgressBar
 import os, json, sys, shutil, subprocess
 import urllib.request
 import zipfile, tarfile, tempfile
-from utils import (get_app_dir, get_config_path, get_fa_icon, get_mongita_dir,
-                   get_resource_path, get_storage_dir, load_config as load_app_config,
-                   normalize_theme, save_config as save_app_config)
+from utils import (OPTIONAL_TAB_KEYS, VisibleCheckBox, get_app_dir, get_config_path,
+                   get_fa_icon, get_mongita_dir, get_resource_path, get_storage_dir,
+                   is_macos, is_windows, load_config as load_app_config, normalize_theme,
+                   normalize_visible_tabs, save_config as save_app_config)
 from i18n import tr, set_language, get_language, get_supported_languages
 
+TAB_I18N_KEYS = {
+    "project": "tab_project",
+    "information": "tab_information",
+    "todo": "tab_todo",
+    "note": "tab_note",
+    "vault": "tab_vault",
+    "diagram": "tab_diagram",
+    "reminders": "tab_reminders",
+}
+
 REPO_VERSION_URL = "https://raw.githubusercontent.com/l337quez/GNU-MAU/main/version.txt"
+REPO_RELEASES_URL = "https://api.github.com/repos/l337quez/GNU-MAU/releases/latest"
+
+
+def _detect_platform_tag():
+    if is_windows():
+        return "windows"
+    if is_macos():
+        return "macos"
+    return "linux"
+
+
+def select_release_asset(release_payload, target_os=None, v_nums=""):
+    """Select the matching OS asset from a GitHub Release JSON (or file list fallback)."""
+    target_os = (target_os or _detect_platform_tag()).lower()
+    assets = release_payload.get("assets", []) if isinstance(release_payload, dict) else release_payload
+    if not isinstance(assets, list):
+        return None
+
+    def _norm(entry):
+        return {
+            "name": entry.get("name", ""),
+            "download_url": entry.get("browser_download_url") or entry.get("download_url") or "",
+        }
+
+    candidates = [_norm(a) for a in assets if isinstance(a, dict) and (a.get("browser_download_url") or a.get("download_url"))]
+    if not candidates:
+        return None
+
+    if target_os == "windows":
+        for c in candidates:
+            n = c["name"].lower()
+            if n.endswith(".zip") and ("win" in n or "gnu mau" in n):
+                return c
+        for c in candidates:
+            if c["name"].lower().endswith(".zip"):
+                return c
+    elif target_os == "linux":
+        for c in candidates:
+            n = c["name"].lower()
+            if n.endswith((".tar.gz", ".tgz")) and "linux" in n:
+                return c
+        for c in candidates:
+            n = c["name"].lower()
+            if n.endswith((".tar.gz", ".tgz")) or n == "gnu-mau":
+                return c
+    else:
+        for c in candidates:
+            n = c["name"].lower()
+            if ("mac" in n or "darwin" in n) and n.endswith((".tar.gz", ".zip")):
+                return c
+
+    if v_nums:
+        for c in candidates:
+            if v_nums in c["name"] and c["name"].lower().endswith((".zip", ".tar.gz", ".tgz")):
+                return c
+    return None
 
 class UpdateCheckThread(QThread):
     update_available = Signal(bool, str, str) 
@@ -81,31 +148,36 @@ class DiscoveryThread(QThread):
     finished = Signal(dict)
     error = Signal(str)
 
-    def __init__(self, api_url, v_nums):
+    def __init__(self, api_url, v_nums, target_os=None):
         super().__init__()
         self.api_url = api_url
         self.v_nums = v_nums
+        self.target_os = target_os or _detect_platform_tag()
 
     def run(self):
         try:
-            with urllib.request.urlopen(self.api_url, timeout=5) as response:
-                files_json = json.loads(response.read().decode('utf-8'))
-                
-                target_file = None
-                for f in files_json:
-                    if f['type'] == 'file' and self.v_nums in f['name'] and f['name'].lower().endswith('.zip'):
-                        target_file = f
-                        break
-                
-                if target_file:
-                    self.finished.emit(target_file)
-                else:
-                    self.error.emit(f"Compatible update (.zip) not found for version {self.v_nums}.")
+            req = urllib.request.Request(
+                self.api_url,
+                headers={
+                    "User-Agent": "GNU-Mau-Updater",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=8) as response:
+                payload = json.loads(response.read().decode('utf-8'))
+
+            target_file = select_release_asset(payload, self.target_os, self.v_nums)
+            if target_file:
+                self.finished.emit(target_file)
+            else:
+                self.error.emit(
+                    f"No compatible update package found for {self.target_os} (version {self.v_nums})."
+                )
         except Exception as e:
             self.error.emit(str(e))
 
 class ExtractionThread(QThread):
-    finished = Signal(str) # new_internal path
+    finished = Signal(object)  # {"mode": "onedir"|"onefile", "path": ..., "root": ...}
     error = Signal(str)
 
     def __init__(self, archive_path, temp_dir):
@@ -116,27 +188,40 @@ class ExtractionThread(QThread):
     def run(self):
         try:
             extract_path = os.path.join(self.temp_dir, "extracted")
+            if os.path.exists(extract_path):
+                shutil.rmtree(extract_path, ignore_errors=True)
             os.makedirs(extract_path, exist_ok=True)
-            
-            if self.archive_path.lower().endswith(".zip"):
+
+            lower = self.archive_path.lower()
+            if lower.endswith(".zip"):
                 with zipfile.ZipFile(self.archive_path, 'r') as zip_ref:
                     zip_ref.extractall(extract_path)
-            elif self.archive_path.lower().endswith(".rar"):
-                raise Exception("RAR format is not supported natively by Python. Please use .ZIP for updates.")
+            elif lower.endswith((".tar.gz", ".tgz")):
+                with tarfile.open(self.archive_path, 'r:gz') as tar_ref:
+                    base_abs = os.path.abspath(extract_path)
+                    for member in tar_ref.getmembers():
+                        dest_abs = os.path.abspath(os.path.join(base_abs, member.name))
+                        if not (dest_abs == base_abs or dest_abs.startswith(base_abs + os.sep)):
+                            raise ValueError(f"Unsafe archive entry: {member.name}")
+                    tar_ref.extractall(extract_path)
+            elif lower.endswith(".rar"):
+                raise Exception("RAR format is not supported natively by Python. Please use .ZIP or .tar.gz for updates.")
             else:
-                import shutil
                 shutil.unpack_archive(self.archive_path, extract_path)
-            
-            new_internal = None
-            for root, dirs, files in os.walk(extract_path):
+
+            for root, dirs, _files in os.walk(extract_path):
                 if "_internal" in dirs:
                     new_internal = os.path.join(root, "_internal")
-                    break
-            
-            if new_internal:
-                self.finished.emit(new_internal)
-            else:
-                self.error.emit("Could not find '_internal' folder in the update package.")
+                    self.finished.emit({"mode": "onedir", "path": new_internal, "root": root})
+                    return
+
+            for root, _dirs, files in os.walk(extract_path):
+                if "gnu-mau" in files:
+                    bin_path = os.path.join(root, "gnu-mau")
+                    self.finished.emit({"mode": "onefile", "path": bin_path, "root": root})
+                    return
+
+            self.error.emit("Could not find '_internal' folder or 'gnu-mau' binary in the update package.")
         except Exception as e:
             self.error.emit(str(e))
 
@@ -221,6 +306,32 @@ class SettingTab(QWidget):
         self.sidebar_group.setLayout(sidebar_layout)
         self.info_layout.addWidget(self.sidebar_group)
 
+        # Visible Tabs Section (2x4 grid: strictly 2 rows for 7 checkboxes)
+        initial_config = self.load_config()
+        initial_visible_tabs = normalize_visible_tabs(initial_config.get("visible_tabs"))
+        self.visible_tabs_group = QGroupBox(tr("visible_tabs_section"))
+        self.visible_tabs_layout = QGridLayout()
+        self.visible_tabs_layout.setHorizontalSpacing(18)
+        self.visible_tabs_layout.setVerticalSpacing(8)
+
+        self.tab_visibility_checkboxes = {}
+        ordered_tab_keys = ("project",) + OPTIONAL_TAB_KEYS
+        for idx, tab_key in enumerate(ordered_tab_keys):
+            cb = VisibleCheckBox(tr(TAB_I18N_KEYS[tab_key]))
+            cb.setCursor(Qt.PointingHandCursor)
+            if tab_key == "project":
+                cb.setChecked(True)
+                cb.setEnabled(False)
+                cb.setToolTip(tr("tab_project_always_visible"))
+            else:
+                cb.setChecked(bool(initial_visible_tabs.get(tab_key, True)))
+                cb.toggled.connect(self.on_tab_visibility_toggled)
+            self.tab_visibility_checkboxes[tab_key] = cb
+            self.visible_tabs_layout.addWidget(cb, idx // 4, idx % 4)
+
+        self.visible_tabs_group.setLayout(self.visible_tabs_layout)
+        self.info_layout.addWidget(self.visible_tabs_group)
+
         # Restoration Section
         db_group = QGroupBox("Database and storage restoration")
         db_group_v_layout = QVBoxLayout()
@@ -274,7 +385,7 @@ class SettingTab(QWidget):
         # AI Integration checkbox
         self.ai_checkbox = QCheckBox("Allow AI to create and manage tasks (AI Integration)")
         self.ai_checkbox.setToolTip("Enables AI assistants to create and manage tasks and notes in GNU Mau.")
-        self.ai_checkbox.setIcon(get_fa_icon('wand-magic-sparkles', color='#9cdcfe', size=18))
+        self.ai_checkbox.setIcon(get_fa_icon('sparkles', color='#9cdcfe', size=18))
         self.ai_checkbox.setIconSize(QSize(18, 18))
         self.ai_checkbox.toggled.connect(self.toggle_ai_integration)
         self.info_layout.addWidget(self.ai_checkbox)
@@ -396,12 +507,40 @@ class SettingTab(QWidget):
         if hasattr(self, "pos_buttons"):
             for btn, key, default in self.pos_buttons:
                 btn.setText(tr(key, default))
+        if hasattr(self, "visible_tabs_group"):
+            self.visible_tabs_group.setTitle(tr("visible_tabs_section"))
+        if hasattr(self, "tab_visibility_checkboxes"):
+            for tab_key, cb in self.tab_visibility_checkboxes.items():
+                cb.setText(tr(TAB_I18N_KEYS[tab_key]))
+                if tab_key == "project":
+                    cb.setToolTip(tr("tab_project_always_visible"))
         self.tray_checkbox.setText(tr("minimize_to_tray"))
         self.ai_checkbox.setText(tr("allow_ai"))
         self.ai_checkbox.setToolTip(tr("allow_ai_tooltip"))
-        self.ai_checkbox.setIcon(get_fa_icon('wand-magic-sparkles', color='#9cdcfe', size=18))
+        self.ai_checkbox.setIcon(get_fa_icon('sparkles', color='#9cdcfe', size=18))
         self.ai_checkbox.setIconSize(QSize(18, 18))
         self.check_update_btn.setText(tr("check_updates"))
+
+    @Slot(bool)
+    def on_tab_visibility_toggled(self, _checked=False):
+        visible_tabs = {
+            tab_key: self.tab_visibility_checkboxes[tab_key].isChecked()
+            for tab_key in OPTIONAL_TAB_KEYS
+            if tab_key in self.tab_visibility_checkboxes
+        }
+        self.save_config({"visible_tabs": visible_tabs})
+        if hasattr(self.main_window, "apply_visible_tabs"):
+            self.main_window.apply_visible_tabs()
+
+    def sync_visible_tabs_ui(self):
+        cfg = getattr(self.main_window, "config", None) or self.load_config()
+        visible_tabs = normalize_visible_tabs(cfg.get("visible_tabs"))
+        for tab_key in OPTIONAL_TAB_KEYS:
+            cb = self.tab_visibility_checkboxes.get(tab_key)
+            if cb is not None:
+                cb.blockSignals(True)
+                cb.setChecked(bool(visible_tabs.get(tab_key, True)))
+                cb.blockSignals(False)
 
     def apply_theme(self, theme_name):
         """Apply a theme through MainWindow so both stay consistent."""
@@ -631,16 +770,14 @@ class SettingTab(QWidget):
             self.status_text.append("System is up to date.")
 
     def start_auto_update(self, version):
-        self.status_text.append(f"Searching for update package for version {version}...")
+        self.status_text.append(f"Searching GitHub Releases for version {version}...")
         self.progress_bar.start(text="Finding Update")
-        
-        api_url = "https://api.github.com/repos/l337quez/GNU-MAU/contents/last_version?ref=main"
-        
+
         import re
         parts = re.findall(r'\d+', version)
         v_nums = ".".join(parts)
-        
-        self.discovery_thread = DiscoveryThread(api_url, v_nums)
+
+        self.discovery_thread = DiscoveryThread(REPO_RELEASES_URL, v_nums)
         self.discovery_thread.finished.connect(lambda info: self.download_target(info, version))
         self.discovery_thread.error.connect(self.on_download_error)
         self.discovery_thread.start()
@@ -655,7 +792,15 @@ class SettingTab(QWidget):
         if not hasattr(self, 'temp_dir'):
             self.temp_dir = tempfile.mkdtemp()
             
-        extension = ".rar" if file_name.lower().endswith(".rar") else ".zip"
+        lower = file_name.lower()
+        if lower.endswith(".tar.gz"):
+            extension = ".tar.gz"
+        elif lower.endswith(".tgz"):
+            extension = ".tgz"
+        elif lower.endswith(".rar"):
+            extension = ".rar"
+        else:
+            extension = ".zip"
         self.download_path = os.path.join(self.temp_dir, f"update_{version}{extension}")
         
         self.download_thread = DownloadThread(download_url, self.download_path)
@@ -710,12 +855,20 @@ class SettingTab(QWidget):
 
         return data_backup if copied else None
 
-    def install_update(self, new_internal, version):
+    def install_update(self, update_info, version):
         """
-        Install an extracted update using native Python file operations.
-        No .bat/.sh scripts are generated: backup and restore are done with
-        shutil, so the same code works on Windows, Linux and macOS.
+        Install an extracted update supporting both Windows (onedir `_internal`)
+        and Linux (onefile `gnu-mau`) using native Python file operations.
         """
+        if isinstance(update_info, dict):
+            mode = update_info.get("mode", "onedir")
+            src_path = update_info.get("path", "")
+            src_root = update_info.get("root") or os.path.dirname(src_path)
+        else:
+            mode = "onedir"
+            src_path = update_info
+            src_root = os.path.dirname(src_path)
+
         base_path = get_app_dir()
         storage_dest = get_storage_dir()
         mongita_dest = get_mongita_dir()
@@ -744,7 +897,9 @@ class SettingTab(QWidget):
         dest_internal = os.path.join(base_path, "_internal")
 
         def find_src_path(name):
-            for folder in (new_internal, os.path.dirname(new_internal)):
+            for folder in (src_path, src_root):
+                if not folder:
+                    continue
                 candidate = os.path.join(folder, name)
                 if os.path.exists(candidate):
                     return candidate
@@ -763,9 +918,19 @@ class SettingTab(QWidget):
             backup_data = self._backup_data(backup_dir)
 
             # 2. Update application files
-            if os.path.isdir(new_internal):
+            if mode == "onefile" and os.path.isfile(src_path):
+                self.status_text.append("Updating Linux binary...")
+                exe_target = sys.executable
+                staged_bin = os.path.join(os.path.dirname(exe_target), ".gnu-mau.update")
+                shutil.copy2(src_path, staged_bin)
+                os.chmod(staged_bin, 0o755)
+                os.replace(staged_bin, exe_target)
+            elif os.path.isdir(src_path):
                 self.status_text.append("Updating application files...")
-                self._merge_tree(new_internal, dest_internal)
+                self._merge_tree(src_path, dest_internal)
+                exe_src = find_src_path("GNU Mau.exe")
+                if exe_src and is_windows():
+                    shutil.copy2(exe_src, os.path.join(base_path, "GNU Mau.exe.new"))
 
             # 3. Restore user data: the backup always wins over the update's
             #    bundled data. If there was no previous data, use the update's.

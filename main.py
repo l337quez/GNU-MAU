@@ -22,12 +22,13 @@ except Exception as e:
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QBoxLayout,
                                QWidget, QVBoxLayout, QHBoxLayout, QSystemTrayIcon,
                                QMenu, QListWidget, QScrollArea, QLabel,
-                               QDockWidget, QListWidgetItem, QPushButton, QFrame)
+                               QDockWidget, QListWidgetItem, QPushButton, QFrame,
+                               QDialog, QLineEdit)
 from PySide6.QtGui import (QIcon, QAction, QPixmap, QMovie, QFontDatabase,
-                           QPainter, QColor, QPen)
+                           QPainter, QColor, QPen, QShortcut, QKeySequence)
 from PySide6.QtCore import Slot, Qt, QEvent, QTimer, QSize
 from PySide6.QtWidgets import QSizePolicy, QStackedWidget
-import sys, os
+import sys, os, shutil
 from bson.objectid import ObjectId
 try:
     from dotenv import load_dotenv
@@ -41,12 +42,16 @@ from project_tab import ProjectTab
 from project_info_tab import ProjectInfoTab
 from project_todo_tab import ProjectTodoTab
 from project_note_tab import ProjectNoteTab
+from project_vault_tab import ProjectVaultTab, read_vault_md_text
 from project_diagram_tab import ProjectDiagramTab
+from project_reminder_tab import (
+    ProjectReminderTab, ReminderMonitor, compute_reminder_status, format_due_display
+)
 from tools import CurlWrapperTab
 from utils import (get_resource_path, clean_text_format, is_windows,
                    get_storage_dir, get_mongita_dir, get_config_path,
                    load_config, save_config, get_theme_stylesheet, get_data_dir, get_fa_icon,
-                   is_dark_theme)
+                   is_dark_theme, normalize_visible_tabs)
 from i18n import tr, set_language
 
 
@@ -203,6 +208,230 @@ class Snackbar(QFrame):
             self.move(x, y)
 
 
+class GlobalSearchDialog(QDialog):
+    """Command-palette quick search across projects, info keys, TODOs, notes and diagrams (Ctrl+K)."""
+
+    def __init__(self, main_window):
+        super().__init__(main_window)
+        self.main_window = main_window
+        self.setWindowTitle(tr("global_search_title", "Quick Search (Ctrl+K)"))
+        self.resize(640, 420)
+        self._entries = self._build_index()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText(
+            tr("global_search_placeholder", "Search projects, keys, TODOs, notes or diagrams...")
+        )
+        self.search_input.addAction(
+            get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
+            QLineEdit.LeadingPosition,
+        )
+        self.search_input.textChanged.connect(self._apply_filter)
+        self.search_input.returnPressed.connect(self._activate_current)
+        self.search_input.installEventFilter(self)
+        layout.addWidget(self.search_input)
+
+        self.results_list = QListWidget()
+        self.results_list.itemActivated.connect(self._on_item_activated)
+        self.results_list.itemDoubleClicked.connect(self._on_item_activated)
+        layout.addWidget(self.results_list, stretch=1)
+
+        self._apply_filter("")
+        self.search_input.setFocus()
+
+    def _build_index(self) -> list[dict]:
+        entries: list[dict] = []
+        db = self.main_window.db
+        projects = list(db.projects.find())
+        proj_names = {str(p["_id"]): p.get("name", "") for p in projects}
+
+        for p in projects:
+            pid = str(p["_id"])
+            pname = p.get("name", "")
+            desc = (p.get("description") or "").strip()
+            entries.append({
+                "kind": "project",
+                "badge": tr("global_kind_project", "Project"),
+                "icon": "folder",
+                "project_id": pid,
+                "title": pname,
+                "subtitle": desc[:80],
+                "search_blob": f"{pname} {desc}".lower(),
+            })
+
+            info_dict = p.get("info")
+            if isinstance(info_dict, dict):
+                for k, v in info_dict.items():
+                    if isinstance(v, dict):
+                        is_sec = bool(v.get("is_secret", False))
+                        val = "" if is_sec else str(v.get("value", ""))
+                        cat = str(v.get("category", ""))
+                    else:
+                        is_sec = False
+                        val = str(v)
+                        cat = ""
+                    sub_parts = [pname]
+                    if cat:
+                        sub_parts.append(cat)
+                    if val:
+                        sub_parts.append(val[:60])
+                    entries.append({
+                        "kind": "info",
+                        "badge": tr("global_kind_info", "Info"),
+                        "icon": "key" if is_sec else "circle-info",
+                        "project_id": pid,
+                        "key": k,
+                        "title": k,
+                        "subtitle": " · ".join(sub_parts),
+                        "search_blob": f"{k} {cat} {val} {pname}".lower(),
+                    })
+
+        for todo in db.todos.find():
+            pid = str(todo.get("project_id", ""))
+            if pid not in proj_names:
+                continue
+            title = (todo.get("title") or "").strip() or tr("default_new_todo_title", "New List")
+            content = todo.get("content", "")
+            entries.append({
+                "kind": "todo",
+                "badge": tr("global_kind_todo", "TODO"),
+                "icon": "list-check",
+                "project_id": pid,
+                "item_id": str(todo["_id"]),
+                "title": title,
+                "subtitle": proj_names[pid],
+                "search_blob": f"{title} {content} {proj_names[pid]}".lower(),
+            })
+
+        for doc in db.notes.find():
+            pid = str(doc.get("project_id", ""))
+            if pid not in proj_names:
+                continue
+            title = (doc.get("title") or "").strip() or tr("note_untitled", "Untitled Note")
+            content = doc.get("content", "")
+            entries.append({
+                "kind": "note",
+                "badge": tr("global_kind_note", "Note"),
+                "icon": "note-sticky",
+                "project_id": pid,
+                "note_id": str(doc["_id"]),
+                "title": title,
+                "subtitle": proj_names[pid],
+                "search_blob": f"{title} {content} {proj_names[pid]}".lower(),
+            })
+
+        storage_base = get_storage_dir()
+        for pid, pname in proj_names.items():
+            pdir = os.path.join(storage_base, pid)
+            if os.path.isdir(pdir):
+                for fname in sorted(os.listdir(pdir)):
+                    if fname.lower().endswith(".md"):
+                        fpath = os.path.join(pdir, fname)
+                        body = read_vault_md_text(fpath)
+                        entries.append({
+                            "kind": "vault",
+                            "badge": tr("global_kind_vault", "Vault"),
+                            "icon": "vault",
+                            "project_id": pid,
+                            "target": fpath,
+                            "title": fname,
+                            "subtitle": pname,
+                            "search_blob": f"{fname} {body} {pname}".lower(),
+                        })
+
+                diag_dir = os.path.join(pdir, "diagrams")
+                if os.path.isdir(diag_dir):
+                    for fname in sorted(os.listdir(diag_dir)):
+                        if fname.endswith(".json"):
+                            dpath = os.path.join(diag_dir, fname)
+                            entries.append({
+                                "kind": "diagram",
+                                "badge": tr("global_kind_diagram", "Diagram"),
+                                "icon": "diagram-project",
+                                "project_id": pid,
+                                "target": dpath,
+                                "title": fname,
+                                "subtitle": pname,
+                                "search_blob": f"{fname} {pname}".lower(),
+                            })
+
+        for rem in db.reminders.find():
+            pid = str(rem.get("project_id", ""))
+            if pid not in proj_names:
+                continue
+            title = (rem.get("title") or "").strip()
+            notes = (rem.get("notes") or "").strip()
+            due_disp = format_due_display(rem.get("due_at", ""))
+            status = compute_reminder_status(rem)
+            sub_parts = [proj_names[pid]]
+            if due_disp:
+                sub_parts.append(due_disp)
+            sub_parts.append(tr(f"reminder_status_{status}"))
+            entries.append({
+                "kind": "reminder",
+                "badge": tr("global_kind_reminder", "Reminder"),
+                "icon": "bell",
+                "project_id": pid,
+                "reminder_id": str(rem["_id"]),
+                "title": title,
+                "subtitle": " · ".join(sub_parts),
+                "search_blob": f"{title} {notes} {due_disp} {proj_names[pid]}".lower(),
+            })
+
+        return entries
+
+    def _apply_filter(self, text: str):
+        query = (text or "").strip().lower()
+        self.results_list.clear()
+        matched = [
+            e for e in self._entries if not query or query in e["search_blob"]
+        ][:120]
+
+        if not matched:
+            empty_item = QListWidgetItem(tr("global_search_empty", "No matching results."))
+            empty_item.setFlags(Qt.NoItemFlags)
+            self.results_list.addItem(empty_item)
+            return
+
+        for entry in matched:
+            label = f"[{entry['badge']}] {entry['title']}"
+            if entry["subtitle"]:
+                label += f" — {entry['subtitle']}"
+            item = QListWidgetItem(get_fa_icon(entry["icon"], color="#9cdcfe", size=14), label)
+            item.setData(Qt.UserRole, entry)
+            self.results_list.addItem(item)
+
+        if self.results_list.count() > 0:
+            self.results_list.setCurrentRow(0)
+
+    def eventFilter(self, source, event):
+        if source is self.search_input and event.type() == QEvent.KeyPress:
+            if event.key() == Qt.Key_Down and self.results_list.count() > 0:
+                nxt = min(self.results_list.count() - 1, self.results_list.currentRow() + 1)
+                self.results_list.setCurrentRow(nxt)
+                return True
+            if event.key() == Qt.Key_Up and self.results_list.count() > 0:
+                prv = max(0, self.results_list.currentRow() - 1)
+                self.results_list.setCurrentRow(prv)
+                return True
+        return super().eventFilter(source, event)
+
+    def _activate_current(self):
+        item = self.results_list.currentItem()
+        if item is not None:
+            self._on_item_activated(item)
+
+    def _on_item_activated(self, item):
+        entry = item.data(Qt.UserRole)
+        if isinstance(entry, dict):
+            self.accept()
+            self.main_window._navigate_to_search_result(entry)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -226,6 +455,13 @@ class MainWindow(QMainWindow):
 
         self.apply_theme(self.config.get("theme", "Light Theme"))
 
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setApplicationName("GNU Mau")
+            app_inst.setApplicationDisplayName("GNU Mau")
+            if hasattr(app_inst, "setDesktopFileName"):
+                app_inst.setDesktopFileName("gnu-mau")
+
         qp = QPixmap()
         qp.loadFromData(icon)
         appIcon = QIcon(qp)
@@ -248,6 +484,7 @@ class MainWindow(QMainWindow):
 
             show_action.triggered.connect(self.show)
             quit_action.triggered.connect(QApplication.quit)
+            self.tray_icon.messageClicked.connect(self._on_tray_message_clicked)
 
             self.tray_icon.show()
         else:
@@ -291,24 +528,41 @@ class MainWindow(QMainWindow):
         self.project_info_tab = ProjectInfoTab(self)
         self.project_todo_tab = ProjectTodoTab(self, project_id=self.current_project_id)
         self.project_note_tab = ProjectNoteTab(self)
+        self.project_vault_tab = ProjectVaultTab(self)
         self.project_diagram_tab = ProjectDiagramTab(self)
+        self.project_reminder_tab = ProjectReminderTab(self)
         self.setting_tab = SettingTab(self)
         self.about_tab = AboutTab(self)
         
         self.stacked_widget.addWidget(self.setting_tab)
         self.stacked_widget.addWidget(self.about_tab)
 
-        self.tabs.addTab(self.project_tab, tr("tab_project"))
-        self.tabs.addTab(self.project_info_tab, tr("tab_information"))
-        self.tabs.addTab(self.project_todo_tab, tr("tab_todo"))
-        self.tabs.addTab(self.project_note_tab, tr("tab_note"))
-        self.tabs.addTab(self.project_diagram_tab, tr("tab_diagram"))
+        self._tab_registry = [
+            ("project", self.project_tab, "tab_project"),
+            ("information", self.project_info_tab, "tab_information"),
+            ("todo", self.project_todo_tab, "tab_todo"),
+            ("note", self.project_note_tab, "tab_note"),
+            ("vault", self.project_vault_tab, "tab_vault"),
+            ("diagram", self.project_diagram_tab, "tab_diagram"),
+            ("reminders", self.project_reminder_tab, "tab_reminders"),
+        ]
+        self._tab_key_map = {
+            key: (idx, widget, i18n_key)
+            for idx, (key, widget, i18n_key) in enumerate(self._tab_registry)
+        }
+        for _key, widget, i18n_key in self._tab_registry:
+            self.tabs.addTab(widget, tr(i18n_key))
         self.tabs.currentChanged.connect(self.on_tab_changed)
+        self.apply_visible_tabs()
+
+        self._setup_shortcuts()
 
         self.project_list_widget = QListWidget()
         self.project_list_widget.setIconSize(QSize(28, 28))
         self.project_list_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.project_list_widget.setFrameShape(QFrame.NoFrame)
+        self.project_list_widget.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.project_list_widget.customContextMenuRequested.connect(self._show_project_list_context_menu)
         self.project_list_widget.itemClicked.connect(self.display_project_info)
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
@@ -322,36 +576,24 @@ class MainWindow(QMainWindow):
         
         # Header con título del sidebar y botón de colapso
         self.sidebar_header_widget = QWidget()
-        sidebar_header_layout = QHBoxLayout()
-        sidebar_header_layout.setContentsMargins(4, 2, 4, 2)
-        sidebar_header_layout.setSpacing(4)
+        self.sidebar_header_layout = QHBoxLayout()
+        self.sidebar_header_layout.setContentsMargins(4, 2, 4, 2)
+        self.sidebar_header_layout.setSpacing(4)
 
         self.sidebar_title_label = QLabel(tr("projects_dock"))
         self.sidebar_title_label.setStyleSheet("font-weight: bold; font-size: 13px; color: #888888;")
 
         self.sidebar_toggle_button = QPushButton()
-        self.sidebar_toggle_button.setFixedSize(26, 26)
+        self.sidebar_toggle_button.setFixedSize(32, 32)
+        self.sidebar_toggle_button.setIconSize(QSize(16, 16))
         self.sidebar_toggle_button.setCursor(Qt.PointingHandCursor)
         self.sidebar_toggle_button.setToolTip(tr("collapse_sidebar"))
-        self.sidebar_toggle_button.setStyleSheet("""
-            QPushButton {
-                background-color: transparent;
-                border: 1px solid transparent;
-                border-radius: 4px;
-                padding: 2px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.25);
-                border: 1px solid rgba(128, 128, 128, 0.4);
-            }
-        """)
-        self.sidebar_toggle_button.setIcon(get_fa_icon("chevron-left", color="#9cdcfe", size=14))
+        self.sidebar_toggle_button.setStyleSheet(self._circle_utility_btn_qss(32, subtle_bg=False))
+        self.sidebar_toggle_button.setIcon(get_fa_icon("chevron-left", color=self._sidebar_muted_fg(), size=16))
         self.sidebar_toggle_button.clicked.connect(self.toggle_sidebar_collapsed)
 
-        sidebar_header_layout.addWidget(self.sidebar_title_label)
-        sidebar_header_layout.addStretch()
-        sidebar_header_layout.addWidget(self.sidebar_toggle_button)
-        self.sidebar_header_widget.setLayout(sidebar_header_layout)
+        self._layout_sidebar_header(collapsed=False)
+        self.sidebar_header_widget.setLayout(self.sidebar_header_layout)
         self.sidebar_layout.addWidget(self.sidebar_header_widget)
 
         # Tools Button
@@ -388,58 +630,35 @@ class MainWindow(QMainWindow):
 
         self.sidebar_layout.addWidget(self.scroll_area, 1)
 
+        self.sidebar_divider = QFrame()
+        self.sidebar_divider.setFrameShape(QFrame.HLine)
+        self.sidebar_divider.setFrameShadow(QFrame.Plain)
+        self.sidebar_divider.setFixedHeight(1)
+        self.sidebar_divider.setStyleSheet("background-color: rgba(128, 128, 128, 0.22); border: none;")
+        self.sidebar_layout.addWidget(self.sidebar_divider)
+
         # Footer con botones globales de Settings y About
         self.footer_widget = QWidget()
         self.footer_layout = QHBoxLayout()
-        self.footer_layout.setContentsMargins(0, 4, 0, 0)
-        self.footer_layout.setSpacing(6)
+        self.footer_layout.setContentsMargins(0, 2, 0, 2)
+        self.footer_layout.setSpacing(8)
         
         self.settings_btn = QPushButton()
-        self.settings_btn.setFixedSize(48, 48)
+        self.settings_btn.setFixedSize(32, 32)
         self.settings_btn.setCursor(Qt.PointingHandCursor)
         self.settings_btn.setToolTip(tr("settings_tooltip"))
-        self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=22))
-        self.settings_btn.setIconSize(QSize(22, 22))
-        self.settings_btn.setStyleSheet("""
-            QPushButton {
-                background-color: transparent;
-                border: 1px solid rgba(128, 128, 128, 0.35);
-                border-radius: 8px;
-                padding: 0px;
-                min-width: 46px;  /* + 1px border = 48px final */
-                max-width: 46px;
-                min-height: 46px;
-                max-height: 46px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.25);
-                border-color: rgba(128, 128, 128, 0.6);
-            }
-        """)
+        self.settings_btn.setIcon(get_fa_icon("gear", color=self._sidebar_muted_fg(), size=16))
+        self.settings_btn.setIconSize(QSize(16, 16))
+        self.settings_btn.setStyleSheet(self._circle_utility_btn_qss(32, subtle_bg=False))
         self.settings_btn.clicked.connect(self.show_settings_view)
 
         self.about_btn = QPushButton()
-        self.about_btn.setFixedSize(48, 48)
+        self.about_btn.setFixedSize(32, 32)
         self.about_btn.setCursor(Qt.PointingHandCursor)
         self.about_btn.setToolTip(tr("about_tooltip"))
-        self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=22))
-        self.about_btn.setIconSize(QSize(22, 22))
-        self.about_btn.setStyleSheet("""
-            QPushButton {
-                background-color: transparent;
-                border: 1px solid rgba(128, 128, 128, 0.35);
-                border-radius: 8px;
-                padding: 0px;
-                min-width: 46px;  /* + 1px border = 48px final */
-                max-width: 46px;
-                min-height: 46px;
-                max-height: 46px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.25);
-                border-color: rgba(128, 128, 128, 0.6);
-            }
-        """)
+        self.about_btn.setIcon(get_fa_icon("circle-info", color=self._sidebar_muted_fg(), size=16))
+        self.about_btn.setIconSize(QSize(16, 16))
+        self.about_btn.setStyleSheet(self._circle_utility_btn_qss(32, subtle_bg=False))
         self.about_btn.clicked.connect(self.show_about_view)
 
         self.footer_layout.addStretch()
@@ -487,6 +706,10 @@ class MainWindow(QMainWindow):
             self.statusBar().messageChanged.connect(self._on_status_bar_message)
             self.statusBar().hide()
 
+        # Monitor en segundo plano para recordatorios vencidos
+        self.reminder_monitor = ReminderMonitor(self)
+        self.reminder_monitor.start()
+
     def _on_status_bar_message(self, message):
         if message:
             self.show_snackbar(message)
@@ -525,67 +748,11 @@ class MainWindow(QMainWindow):
                 self.saved_expanded_width = current_w
 
             self.sidebar_title_label.hide()
-            self.sidebar_toggle_button.setIcon(get_fa_icon("chevron-right", color="#9cdcfe", size=14))
-            self.sidebar_toggle_button.setToolTip(tr("expand_sidebar"))
-
-            # Rail compacto: los 3 botones comparten tamaño, radio y estados.
-            button_size = SQUARE_SIZE
-
-            self.create_project_button.setText("")
-            self.create_project_button.setIcon(get_fa_icon("plus", color="#ffffff", size=20))
-            self.create_project_button.setIconSize(QSize(20, 20))
-            self.create_project_button.setFixedSize(button_size, button_size)
-            self.create_project_button.setStyleSheet("""
-                QPushButton {
-                    background-color: #34495e;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 0px;
-                    margin: 0px;
-                    min-width: 48px;
-                    max-width: 48px;
-                    min-height: 48px;
-                    max-height: 48px;
-                }
-                QPushButton:hover {
-                    background-color: #2c3e50;
-                }
-            """)
-            self.sidebar_layout.setAlignment(self.create_project_button, Qt.AlignHCenter)
-
-            compact_icon_style = """
-                QPushButton {
-                    background-color: rgba(128, 128, 128, 0.12);
-                    border: none;
-                    border-radius: 6px;
-                    padding: 0px;
-                    margin: 0px;
-                    min-width: 48px;
-                    max-width: 48px;
-                    min-height: 48px;
-                    max-height: 48px;
-                }
-                QPushButton:hover {
-                    background-color: rgba(128, 128, 128, 0.25);
-                }
-            """
-
-            self.settings_btn.setText("")
-            self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=20))
-            self.settings_btn.setIconSize(QSize(20, 20))
-            self.settings_btn.setFixedSize(button_size, button_size)
-            self.settings_btn.setStyleSheet(compact_icon_style)
-
-            self.about_btn.setText("")
-            self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=20))
-            self.about_btn.setIconSize(QSize(20, 20))
-            self.about_btn.setFixedSize(button_size, button_size)
-            self.about_btn.setStyleSheet(compact_icon_style)
+            self._apply_utility_buttons_style(collapsed=True, horizontal=False)
 
             # Footer vertical compacto con los iconos centrados
-            for i in reversed(range(self.footer_layout.count())):
-                self.footer_layout.takeAt(i)
-            self.footer_layout.setContentsMargins(0, 4, 0, 0)
+            self._clear_layout_items(self.footer_layout)
+            self.footer_layout.setContentsMargins(0, 2, 0, 2)
             self.footer_layout.setSpacing(6)
             self.footer_layout.setDirection(QBoxLayout.TopToBottom)
             self.footer_layout.setAlignment(Qt.AlignHCenter)
@@ -664,66 +831,11 @@ class MainWindow(QMainWindow):
             self.resizeDocks([self.dock_widget], [52], Qt.Horizontal)
         else:
             self.sidebar_title_label.show()
-            self.sidebar_toggle_button.setIcon(get_fa_icon("chevron-left", color="#9cdcfe", size=14))
-            self.sidebar_toggle_button.setToolTip(tr("collapse_sidebar"))
+            self._apply_utility_buttons_style(collapsed=False, horizontal=False)
 
-            # Botón crear proyecto expandido (texto y ancho completo)
-            self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
-            self.create_project_button.setIconSize(QSize(16, 16))
-            self.create_project_button.setText(tr("create_project"))
-            self.create_project_button.setMinimumWidth(0)
-            self.create_project_button.setMaximumWidth(16777215)
-            self.create_project_button.setFixedHeight(35)
-            self.sidebar_layout.setAlignment(self.create_project_button, Qt.Alignment())
-            self.create_project_button.setStyleSheet(self._create_btn_text_qss())
-
-            # Footer horizontal con iconos vectoriales blancos
-            self.settings_btn.setText("")
-            self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=22))
-            self.settings_btn.setIconSize(QSize(22, 22))
-            self.settings_btn.setFixedSize(48, 48)
-            self.settings_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: transparent;
-                    border: 1px solid rgba(128, 128, 128, 0.35);
-                    border-radius: 8px;
-                    padding: 0px;
-                    min-width: 46px;  /* + 1px border = 48px final */
-                    max-width: 46px;
-                    min-height: 46px;
-                    max-height: 46px;
-                }
-                QPushButton:hover {
-                    background-color: rgba(128, 128, 128, 0.25);
-                    border-color: rgba(128, 128, 128, 0.6);
-                }
-            """)
-
-            self.about_btn.setText("")
-            self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=22))
-            self.about_btn.setIconSize(QSize(22, 22))
-            self.about_btn.setFixedSize(48, 48)
-            self.about_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: transparent;
-                    border: 1px solid rgba(128, 128, 128, 0.35);
-                    border-radius: 8px;
-                    padding: 0px;
-                    min-width: 46px;  /* + 1px border = 48px final */
-                    max-width: 46px;
-                    min-height: 46px;
-                    max-height: 46px;
-                }
-                QPushButton:hover {
-                    background-color: rgba(128, 128, 128, 0.25);
-                    border-color: rgba(128, 128, 128, 0.6);
-                }
-            """)
-
-            for i in reversed(range(self.footer_layout.count())):
-                self.footer_layout.takeAt(i)
-            self.footer_layout.setContentsMargins(0, 4, 0, 0)
-            self.footer_layout.setSpacing(6)
+            self._clear_layout_items(self.footer_layout)
+            self.footer_layout.setContentsMargins(0, 2, 0, 2)
+            self.footer_layout.setSpacing(8)
             self.footer_layout.setDirection(QBoxLayout.LeftToRight)
             self.footer_layout.setAlignment(Qt.AlignCenter)
             self.footer_layout.addStretch()
@@ -791,69 +903,17 @@ class MainWindow(QMainWindow):
             return
 
         collapsed = self.is_sidebar_collapsed
-        icon_size = 20 if collapsed else 22
 
         # Flujo horizontal del sidebar
         self.sidebar_layout.setDirection(QBoxLayout.LeftToRight)
         self.sidebar_layout.setContentsMargins(6, 4, 6, 4)
         self.sidebar_layout.setSpacing(8)
         self.sidebar_title_label.setVisible(not collapsed)
-
-        # Botón crear compacto, igual que en el rail
-        self.create_project_button.setText("")
-        self.create_project_button.setIcon(get_fa_icon("plus", color="#ffffff", size=20))
-        self.create_project_button.setIconSize(QSize(20, 20))
-        self.create_project_button.setFixedSize(SQUARE_SIZE, SQUARE_SIZE)
-        self.create_project_button.setStyleSheet("""
-            QPushButton {
-                background-color: #34495e;
-                border: none;
-                border-radius: 6px;
-                padding: 0px;
-                margin: 0px;
-                min-width: 48px;
-                max-width: 48px;
-                min-height: 48px;
-                max-height: 48px;
-            }
-            QPushButton:hover {
-                background-color: #2c3e50;
-            }
-        """)
-        self.sidebar_layout.setAlignment(self.create_project_button, Qt.AlignVCenter)
-
-        compact_icon_style = """
-            QPushButton {
-                background-color: rgba(128, 128, 128, 0.12);
-                border: none;
-                border-radius: 6px;
-                padding: 0px;
-                margin: 0px;
-                min-width: 48px;
-                max-width: 48px;
-                min-height: 48px;
-                max-height: 48px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.25);
-            }
-        """
-
-        self.settings_btn.setText("")
-        self.settings_btn.setIcon(get_fa_icon("gear", color=self._icon_fg(), size=icon_size))
-        self.settings_btn.setIconSize(QSize(icon_size, icon_size))
-        self.settings_btn.setFixedSize(SQUARE_SIZE, SQUARE_SIZE)
-        self.settings_btn.setStyleSheet(compact_icon_style)
-
-        self.about_btn.setText("")
-        self.about_btn.setIcon(get_fa_icon("circle-info", color=self._icon_fg(), size=icon_size))
-        self.about_btn.setIconSize(QSize(icon_size, icon_size))
-        self.about_btn.setFixedSize(SQUARE_SIZE, SQUARE_SIZE)
-        self.about_btn.setStyleSheet(compact_icon_style)
+        self.sidebar_layout.setAlignment(self.sidebar_header_widget, Qt.AlignVCenter)
+        self._apply_utility_buttons_style(collapsed=collapsed, horizontal=True)
 
         # Footer horizontal
-        for i in reversed(range(self.footer_layout.count())):
-            self.footer_layout.takeAt(i)
+        self._clear_layout_items(self.footer_layout)
         self.footer_layout.setDirection(QBoxLayout.LeftToRight)
         self.footer_layout.setContentsMargins(0, 0, 0, 0)
         self.footer_layout.setSpacing(6)
@@ -958,8 +1018,111 @@ class MainWindow(QMainWindow):
         return True
 
     def _icon_fg(self):
-        """Color de los iconos del sidebar: blanco en temas oscuros, gris oscuro en claros."""
+        """Color de los iconos primarios del sidebar: blanco en temas oscuros, gris oscuro en claros."""
         return "#ffffff" if getattr(self, "_dark_theme", True) else "#2c3e50"
+
+    def _sidebar_muted_fg(self):
+        """Color gris sutil adaptativo para utilidades del sidebar (>, Configuración, About)."""
+        return "#94a3b8" if getattr(self, "_dark_theme", True) else "#64748b"
+
+    def _circle_utility_btn_qss(self, size: int = 32, *, subtle_bg: bool = False) -> str:
+        """Estilo circular compacto sin bordes para botones de utilidad del sidebar."""
+        radius = size // 2
+        rest_bg = "rgba(128, 128, 128, 0.14)" if subtle_bg else "transparent"
+        return (
+            f"QPushButton {{"
+            f" background-color: {rest_bg};"
+            f" border: none;"
+            f" border-radius: {radius}px;"
+            f" padding: 0px;"
+            f" margin: 0px;"
+            f" min-width: {size}px; max-width: {size}px;"
+            f" min-height: {size}px; max-height: {size}px;"
+            f"}}"
+            f" QPushButton:hover {{ background-color: rgba(128, 128, 128, 0.24); }}"
+            f" QPushButton:pressed {{ padding: 0px; background-color: rgba(128, 128, 128, 0.34); }}"
+        )
+
+    @staticmethod
+    def _clear_layout_items(layout):
+        while layout.count():
+            layout.takeAt(0)
+
+    def _layout_sidebar_header(self, collapsed: bool, horizontal: bool = False):
+        self._clear_layout_items(self.sidebar_header_layout)
+        if horizontal:
+            self.sidebar_header_layout.setContentsMargins(0, 0, 0, 0)
+            self.sidebar_header_layout.setSpacing(4)
+            if not collapsed:
+                self.sidebar_header_layout.addWidget(self.sidebar_title_label, 0, Qt.AlignVCenter)
+            self.sidebar_header_layout.addWidget(self.sidebar_toggle_button, 0, Qt.AlignVCenter)
+        elif collapsed:
+            self.sidebar_header_layout.setContentsMargins(0, 2, 0, 2)
+            self.sidebar_header_layout.setSpacing(0)
+            self.sidebar_header_layout.addStretch(1)
+            self.sidebar_header_layout.addWidget(self.sidebar_toggle_button, 0, Qt.AlignCenter)
+            self.sidebar_header_layout.addStretch(1)
+        else:
+            self.sidebar_header_layout.setContentsMargins(4, 2, 4, 2)
+            self.sidebar_header_layout.setSpacing(4)
+            self.sidebar_header_layout.addWidget(self.sidebar_title_label, 0, Qt.AlignVCenter)
+            self.sidebar_header_layout.addStretch(1)
+            self.sidebar_header_layout.addWidget(self.sidebar_toggle_button, 0, Qt.AlignVCenter)
+
+    def _apply_utility_buttons_style(self, collapsed: bool, horizontal: bool = False):
+        """Aplica jerarquía circular uniforme (32px utilidades, 36px crear) y divisor sutil."""
+        muted_fg = self._sidebar_muted_fg()
+        util_qss = self._circle_utility_btn_qss(32, subtle_bg=False)
+
+        toggle_icon = "chevron-right" if collapsed else "chevron-left"
+        self.sidebar_toggle_button.setIcon(get_fa_icon(toggle_icon, color=muted_fg, size=16))
+        self.sidebar_toggle_button.setIconSize(QSize(16, 16))
+        self.sidebar_toggle_button.setFixedSize(32, 32)
+        self.sidebar_toggle_button.setStyleSheet(util_qss)
+        self.sidebar_toggle_button.setToolTip(tr("expand_sidebar") if collapsed else tr("collapse_sidebar"))
+        self._layout_sidebar_header(collapsed=collapsed, horizontal=horizontal)
+
+        for btn, icon_name in ((self.settings_btn, "gear"), (self.about_btn, "circle-info")):
+            btn.setText("")
+            btn.setIcon(get_fa_icon(icon_name, color=muted_fg, size=16))
+            btn.setIconSize(QSize(16, 16))
+            btn.setFixedSize(32, 32)
+            btn.setStyleSheet(util_qss)
+
+        if hasattr(self, "sidebar_divider"):
+            if horizontal:
+                self.sidebar_divider.setFrameShape(QFrame.VLine)
+                self.sidebar_divider.setFixedSize(1, 24)
+                self.sidebar_layout.setAlignment(self.sidebar_divider, Qt.AlignVCenter)
+            elif collapsed:
+                self.sidebar_divider.setFrameShape(QFrame.HLine)
+                self.sidebar_divider.setFixedSize(28, 1)
+                self.sidebar_layout.setAlignment(self.sidebar_divider, Qt.AlignHCenter)
+            else:
+                self.sidebar_divider.setFrameShape(QFrame.HLine)
+                self.sidebar_divider.setMinimumSize(0, 1)
+                self.sidebar_divider.setMaximumSize(16777215, 1)
+                self.sidebar_layout.setAlignment(self.sidebar_divider, Qt.Alignment())
+
+        if collapsed or horizontal:
+            self.create_project_button.setText("")
+            self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
+            self.create_project_button.setIconSize(QSize(16, 16))
+            self.create_project_button.setFixedSize(36, 36)
+            self.create_project_button.setStyleSheet(self._circle_utility_btn_qss(36, subtle_bg=True))
+            self.sidebar_layout.setAlignment(
+                self.create_project_button,
+                Qt.AlignVCenter if horizontal else Qt.AlignHCenter,
+            )
+        else:
+            self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
+            self.create_project_button.setIconSize(QSize(16, 16))
+            self.create_project_button.setText(tr("create_project"))
+            self.create_project_button.setMinimumWidth(0)
+            self.create_project_button.setMaximumWidth(16777215)
+            self.create_project_button.setFixedHeight(35)
+            self.sidebar_layout.setAlignment(self.create_project_button, Qt.Alignment())
+            self.create_project_button.setStyleSheet(self._create_btn_text_qss())
 
     def _create_btn_text_qss(self):
         """Estilo del botón 'Crear proyecto' expandido con color de texto según el tema."""
@@ -978,6 +1141,130 @@ class MainWindow(QMainWindow):
             print("Mongita: Colección 'categories' creada automáticamente al primer insert.")
         if 'notes' not in self.db.list_collection_names():
             print("Mongita: Colección 'notes' creada automáticamente al primer insert.")
+        if 'reminders' not in self.db.list_collection_names():
+            print("Mongita: Colección 'reminders' creada automáticamente al primer insert.")
+
+    def is_tab_visible(self, tab_key: str) -> bool:
+        if tab_key == "project":
+            return True
+        visible_tabs = normalize_visible_tabs(self.config.get("visible_tabs"))
+        return bool(visible_tabs.get(tab_key, True))
+
+    def apply_visible_tabs(self):
+        visible_tabs = normalize_visible_tabs(self.config.get("visible_tabs"))
+        current_widget = self.tabs.currentWidget()
+        for idx, (tab_key, widget, _i18n_key) in enumerate(self._tab_registry):
+            is_visible = True if tab_key == "project" else bool(visible_tabs.get(tab_key, True))
+            if not is_visible and current_widget is widget:
+                self.tabs.setCurrentWidget(self.project_tab)
+                current_widget = self.project_tab
+            self.tabs.setTabVisible(idx, is_visible)
+
+    def ensure_tab_visible(self, tab_key: str, *, show_notice: bool = False) -> bool:
+        if tab_key == "project" or self.is_tab_visible(tab_key):
+            return False
+        if tab_key not in self._tab_key_map:
+            return False
+        visible_tabs = normalize_visible_tabs(self.config.get("visible_tabs"))
+        visible_tabs[tab_key] = True
+        self.config = save_config({"visible_tabs": visible_tabs})
+        self.apply_visible_tabs()
+        if hasattr(self, "setting_tab") and hasattr(self.setting_tab, "sync_visible_tabs_ui"):
+            self.setting_tab.sync_visible_tabs_ui()
+        if show_notice:
+            _idx, _widget, i18n_key = self._tab_key_map[tab_key]
+            self.show_snackbar(
+                tr("tab_shown_from_search").format(tab=tr(i18n_key)), 3000
+            )
+        return True
+
+    def delete_project_data(self, project_id):
+        pid_str = str(project_id)
+        try:
+            p_id = ObjectId(pid_str) if ObjectId.is_valid(pid_str) else pid_str
+            res = self.db.projects.delete_one({"_id": p_id})
+            if getattr(res, "deleted_count", 0) == 0:
+                self.db.projects.delete_one({"_id": pid_str})
+        except Exception as e:
+            print(f"Error deleting project: {e}")
+
+        for coll_name in ("todos", "notes", "reminders"):
+            try:
+                self.db[coll_name].delete_many({"project_id": pid_str})
+            except Exception as e:
+                print(f"Error deleting {coll_name} for project {pid_str}: {e}")
+
+        project_folder = os.path.join(self.storage_dir, pid_str)
+        if os.path.isdir(project_folder):
+            shutil.rmtree(project_folder, ignore_errors=True)
+
+        if str(self.current_project_id) == pid_str:
+            self.current_project_item = None
+            self.current_project_id = None
+            self.current_project_name = ""
+            self.current_project_description = ""
+            self.current_project_info = {}
+
+    def _show_project_list_context_menu(self, pos):
+        item = self.project_list_widget.itemAt(pos)
+        if item is None:
+            return
+        pid = item.data(Qt.UserRole)
+        if not pid:
+            return
+
+        menu = QMenu(self)
+        delete_act = menu.addAction(get_fa_icon("trash", color="#e74c3c", size=14), tr("delete_project"))
+        chosen = menu.exec(self.project_list_widget.viewport().mapToGlobal(pos))
+        if chosen == delete_act:
+            self.project_list_widget.setCurrentItem(item)
+            self.display_project_info(item)
+            self.stacked_widget.setCurrentWidget(self.tabs)
+            self.tabs.setCurrentWidget(self.project_tab)
+            self.project_tab.prompt_delete_project()
+
+    def delete_project_and_refresh(self, project_id, project_name: str = ""):
+        if not project_id:
+            return
+        self.delete_project_data(project_id)
+        self.load_projects()
+        if self.project_list_widget.count() == 0:
+            self.show_create_project_form()
+        self.show_snackbar(tr("project_deleted_status").format(name=project_name), 3000)
+
+    def focus_reminder_from_notification(self, project_id: str | None = None, reminder_id: str | None = None):
+        """Restaura la ventana desde la bandeja si está oculta y enfoca el recordatorio notificado."""
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+        if project_id:
+            for i in range(self.project_list_widget.count()):
+                item = self.project_list_widget.item(i)
+                if item.data(Qt.UserRole) == project_id:
+                    self.project_list_widget.setCurrentItem(item)
+                    self.display_project_info(item)
+                    break
+
+        if reminder_id:
+            self.stacked_widget.setCurrentWidget(self.tabs)
+            self.ensure_tab_visible("reminders", show_notice=False)
+            self.tabs.setCurrentWidget(self.project_reminder_tab)
+            self.project_reminder_tab.focus_reminder_by_id(reminder_id)
+
+    @Slot()
+    def _on_tray_message_clicked(self):
+        monitor = getattr(self, "reminder_monitor", None)
+        target = getattr(monitor, "last_notified_target", None) if monitor else None
+        if not isinstance(target, dict):
+            self.focus_reminder_from_notification()
+            return
+        self.focus_reminder_from_notification(target.get("project_id"), target.get("reminder_id"))
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def show_create_project_form(self):
         self.current_project_item = None
@@ -989,11 +1276,21 @@ class MainWindow(QMainWindow):
         self.project_tab.description_input.clear()
         self.project_tab.clear_table() 
         self.project_tab.change_icon_button.setEnabled(False) 
+        self.project_tab.set_delete_visible(False)
+        self.project_tab.cancel_delete_project()
         self.project_tab.reset_icon_preview()
+        self.project_info_tab.update_project_info("", "", {})
         self.project_info_tab.update_project_name("")
+        self.project_todo_tab.update_project_id(None)
         self.project_todo_tab.update_project_name("")
+        self.project_note_tab.set_project_id(None)
         self.project_note_tab.update_project_name("")
+        self.project_vault_tab.set_project_id(None)
+        self.project_vault_tab.update_project_name("")
+        self.project_diagram_tab.set_project_id(None)
         self.project_diagram_tab.update_project_name("")
+        self.project_reminder_tab.set_project_id(None)
+        self.project_reminder_tab.update_project_name("")
         self.stacked_widget.setCurrentWidget(self.tabs)
         self.tabs.setCurrentWidget(self.project_tab)
 
@@ -1012,10 +1309,11 @@ class MainWindow(QMainWindow):
     def retranslate_ui(self):
         self.dock_widget.setWindowTitle(tr("projects_dock"))
         self.sidebar_title_label.setText(tr("projects_dock"))
-        if not getattr(self, "is_sidebar_collapsed", False):
+        if not getattr(self, "is_sidebar_collapsed", False) and not getattr(self, "sidebar_is_horizontal", False):
             self.create_project_button.setText(tr("create_project"))
             self.create_project_button.setIcon(get_fa_icon("plus", color=self._icon_fg(), size=16))
             self.create_project_button.setIconSize(QSize(16, 16))
+        if not getattr(self, "is_sidebar_collapsed", False):
             self.sidebar_toggle_button.setToolTip(tr("collapse_sidebar"))
         else:
             self.sidebar_toggle_button.setToolTip(tr("expand_sidebar"))
@@ -1026,11 +1324,8 @@ class MainWindow(QMainWindow):
         self.about_btn.setToolTip(tr("about_tooltip"))
 
         # Update tabs
-        self.tabs.setTabText(0, tr("tab_project"))
-        self.tabs.setTabText(1, tr("tab_information"))
-        self.tabs.setTabText(2, tr("tab_todo"))
-        self.tabs.setTabText(3, tr("tab_note"))
-        self.tabs.setTabText(4, tr("tab_diagram"))
+        for idx, (_key, _widget, i18n_key) in enumerate(self._tab_registry):
+            self.tabs.setTabText(idx, tr(i18n_key))
 
         # Retranslate child tabs
         if hasattr(self, "project_tab") and hasattr(self.project_tab, "retranslate_ui"):
@@ -1041,12 +1336,18 @@ class MainWindow(QMainWindow):
             self.project_todo_tab.retranslate_ui()
         if hasattr(self, "project_note_tab") and hasattr(self.project_note_tab, "retranslate_ui"):
             self.project_note_tab.retranslate_ui()
+        if hasattr(self, "project_vault_tab") and hasattr(self.project_vault_tab, "retranslate_ui"):
+            self.project_vault_tab.retranslate_ui()
         if hasattr(self, "project_diagram_tab") and hasattr(self.project_diagram_tab, "retranslate_ui"):
             self.project_diagram_tab.retranslate_ui()
+        if hasattr(self, "project_reminder_tab") and hasattr(self.project_reminder_tab, "retranslate_ui"):
+            self.project_reminder_tab.retranslate_ui()
         if hasattr(self, "setting_tab") and hasattr(self.setting_tab, "retranslate_ui"):
             self.setting_tab.retranslate_ui()
         if hasattr(self, "about_tab") and hasattr(self.about_tab, "retranslate_ui"):
             self.about_tab.retranslate_ui()
+        if hasattr(self, "tools_tab") and hasattr(self.tools_tab, "retranslate_ui"):
+            self.tools_tab.retranslate_ui()
 
     def load_projects(self):
         self.gif_labels = []
@@ -1109,8 +1410,10 @@ class MainWindow(QMainWindow):
 
     @Slot(int)
     def on_tab_changed(self, index):
-        # Si se cambia a la pestaña de Todo (index 2), recargar la lista de tareas
-        if index == 2 and hasattr(self, "project_todo_tab") and self.current_project_id:
+        if index < 0 or not self.tabs.isTabVisible(index):
+            return
+        widget = self.tabs.widget(index)
+        if widget is getattr(self, "project_todo_tab", None) and self.current_project_id:
             try:
                 if hasattr(self.project_todo_tab, "view_stack") and self.project_todo_tab.view_stack.currentIndex() == 1:
                     self.project_todo_tab.kanban_board.refresh_board()
@@ -1118,11 +1421,177 @@ class MainWindow(QMainWindow):
                     self.project_todo_tab.load_todos()
             except Exception as e:
                 print(f"Error recargando todos en cambio de tab: {e}")
-        elif index == 4 and hasattr(self, "project_diagram_tab") and self.current_project_id:
+        elif widget is getattr(self, "project_note_tab", None) and self.current_project_id:
+            try:
+                self.project_note_tab.refresh_notes()
+            except Exception as e:
+                print(f"Error recargando notas en cambio de tab: {e}")
+        elif widget is getattr(self, "project_vault_tab", None) and self.current_project_id:
+            try:
+                self.project_vault_tab.load_docs_from_dir()
+            except Exception as e:
+                print(f"Error recargando baúl en cambio de tab: {e}")
+        elif widget is getattr(self, "project_diagram_tab", None) and self.current_project_id:
             try:
                 self.project_diagram_tab.load_diagrams_from_dir()
             except Exception as e:
                 print(f"Error recargando diagramas en cambio de tab: {e}")
+        elif widget is getattr(self, "project_reminder_tab", None) and self.current_project_id:
+            try:
+                self.project_reminder_tab.load_reminders()
+            except Exception as e:
+                print(f"Error recargando recordatorios en cambio de tab: {e}")
+
+    def _setup_shortcuts(self):
+        self.shortcut_global_search = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.shortcut_global_search.activated.connect(self.open_global_search)
+
+        self.shortcut_focus_search = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.shortcut_focus_search.activated.connect(self._shortcut_focus_search)
+
+        self.shortcut_save = QShortcut(QKeySequence("Ctrl+S"), self)
+        self.shortcut_save.activated.connect(self._shortcut_save)
+
+        self.shortcut_new = QShortcut(QKeySequence("Ctrl+N"), self)
+        self.shortcut_new.activated.connect(self._shortcut_new)
+
+    @Slot()
+    def open_global_search(self):
+        dialog = GlobalSearchDialog(self)
+        dialog.exec()
+
+    def _navigate_to_search_result(self, entry: dict):
+        pid = entry.get("project_id")
+        if pid:
+            for i in range(self.project_list_widget.count()):
+                item = self.project_list_widget.item(i)
+                if item.data(Qt.UserRole) == pid:
+                    self.project_list_widget.setCurrentItem(item)
+                    self.display_project_info(item)
+                    break
+
+        self.stacked_widget.setCurrentWidget(self.tabs)
+        kind = entry.get("kind")
+        kind_to_tab_key = {
+            "project": "project",
+            "info": "information",
+            "todo": "todo",
+            "note": "note",
+            "vault": "vault",
+            "diagram": "diagram",
+            "reminder": "reminders",
+        }
+        tab_key = kind_to_tab_key.get(kind)
+        if tab_key and tab_key != "project":
+            self.ensure_tab_visible(tab_key, show_notice=True)
+
+        if kind == "project":
+            self.tabs.setCurrentWidget(self.project_tab)
+        elif kind == "info":
+            self.tabs.setCurrentWidget(self.project_info_tab)
+            target_key = entry.get("key")
+            table = self.project_info_tab.additional_info_table
+            for row in range(table.rowCount()):
+                k_item = table.item(row, 1)
+                if k_item and k_item.text() == target_key:
+                    table.selectRow(row)
+                    table.scrollToItem(k_item)
+                    break
+        elif kind == "todo":
+            self.tabs.setCurrentWidget(self.project_todo_tab)
+            self.project_todo_tab.switch_to_list_view()
+            target_id = entry.get("item_id")
+            lw = self.project_todo_tab.todo_list_widget
+            for i in range(lw.count()):
+                it = lw.item(i)
+                if it.data(Qt.UserRole) == target_id:
+                    lw.setCurrentItem(it)
+                    self.project_todo_tab.select_todo_item(it)
+                    break
+        elif kind == "note":
+            self.tabs.setCurrentWidget(self.project_note_tab)
+            self.project_note_tab.focus_note_by_id(
+                entry.get("note_id") or entry.get("target"),
+                open_editor=True,
+            )
+        elif kind == "vault":
+            self.tabs.setCurrentWidget(self.project_vault_tab)
+            self.project_vault_tab.open_doc_by_path(entry.get("target"))
+        elif kind == "diagram":
+            self.tabs.setCurrentWidget(self.project_diagram_tab)
+            target = entry.get("target")
+            lw = self.project_diagram_tab.diagrams_list
+            for i in range(lw.count()):
+                it = lw.item(i)
+                if it.data(Qt.UserRole) == target:
+                    lw.setCurrentItem(it)
+                    self.project_diagram_tab.open_selected_diagram(it)
+                    break
+        elif kind == "reminder":
+            self.tabs.setCurrentWidget(self.project_reminder_tab)
+            self.project_reminder_tab.focus_reminder_by_id(entry.get("reminder_id"))
+
+    @Slot()
+    def _shortcut_focus_search(self):
+        if self.stacked_widget.currentWidget() is not self.tabs:
+            self.open_global_search()
+            return
+        current = self.tabs.currentWidget()
+        if current is self.project_info_tab and hasattr(self.project_info_tab, "search_input"):
+            self.project_info_tab.search_input.setFocus()
+            self.project_info_tab.search_input.selectAll()
+        elif current is self.project_todo_tab and hasattr(self.project_todo_tab, "search_input"):
+            self.project_todo_tab.search_input.setFocus()
+            self.project_todo_tab.search_input.selectAll()
+        elif current is self.project_note_tab and hasattr(self.project_note_tab, "search_input"):
+            self.project_note_tab.search_input.setFocus()
+            self.project_note_tab.search_input.selectAll()
+        elif current is self.project_vault_tab and hasattr(self.project_vault_tab, "search_input"):
+            self.project_vault_tab.search_input.setFocus()
+            self.project_vault_tab.search_input.selectAll()
+        elif current is self.project_reminder_tab and hasattr(self.project_reminder_tab, "search_input"):
+            self.project_reminder_tab.search_input.setFocus()
+            self.project_reminder_tab.search_input.selectAll()
+        else:
+            self.open_global_search()
+
+    @Slot()
+    def _shortcut_save(self):
+        if self.stacked_widget.currentWidget() is not self.tabs:
+            return
+        current = self.tabs.currentWidget()
+        if current is self.project_tab:
+            self.project_tab.save_project_and_info()
+        elif current is self.project_info_tab:
+            row = self.project_info_tab.additional_info_table.currentRow()
+            if row >= 0:
+                self.project_info_tab.save_row(row)
+        elif current is self.project_todo_tab:
+            self.project_todo_tab.save_current_todo()
+        elif current is self.project_vault_tab:
+            self.project_vault_tab.save_current_doc()
+        elif current is self.project_diagram_tab:
+            self.project_diagram_tab.save_current_diagram()
+
+    @Slot()
+    def _shortcut_new(self):
+        if self.stacked_widget.currentWidget() is not self.tabs:
+            return
+        current = self.tabs.currentWidget()
+        if current is self.project_tab:
+            self.show_create_project_form()
+        elif current is self.project_info_tab and hasattr(self.project_info_tab, "info_name_input"):
+            self.project_info_tab.info_name_input.setFocus()
+        elif current is self.project_todo_tab:
+            self.project_todo_tab.top_add_task_clicked()
+        elif current is self.project_note_tab:
+            self.project_note_tab.create_new_note()
+        elif current is self.project_vault_tab:
+            self.project_vault_tab.create_new_doc()
+        elif current is self.project_diagram_tab:
+            self.project_diagram_tab.create_new_diagram()
+        elif current is self.project_reminder_tab:
+            self.project_reminder_tab.create_new_reminder()
 
     @Slot()
     def display_project_info(self, item):
@@ -1172,13 +1641,17 @@ class MainWindow(QMainWindow):
         #self.project_todo_tab.project_id = self.current_project_id
         self.project_todo_tab.update_project_id(self.current_project_id)
         self.project_note_tab.set_project_id(self.current_project_id)
+        self.project_vault_tab.set_project_id(self.current_project_id)
         self.project_diagram_tab.set_project_id(self.current_project_id)
+        self.project_reminder_tab.set_project_id(self.current_project_id)
 
-        # Encabezado contextual del proyecto en las 4 pestañas
+        # Encabezado contextual del proyecto en las pestañas
         self.project_info_tab.update_project_name(self.current_project_name)
         self.project_todo_tab.update_project_name(self.current_project_name)
         self.project_note_tab.update_project_name(self.current_project_name)
+        self.project_vault_tab.update_project_name(self.current_project_name)
         self.project_diagram_tab.update_project_name(self.current_project_name)
+        self.project_reminder_tab.update_project_name(self.current_project_name)
 
         # Sincronizar filtro de categories en Information tab (desde info items)
         info = project.get("info", {})
@@ -1189,7 +1662,10 @@ class MainWindow(QMainWindow):
         self.project_info_tab.update_categories_filter(categories)
 
         self.project_info_tab.clear_search()
-        self.tabs.setCurrentWidget(self.project_info_tab)
+        if self.is_tab_visible("information"):
+            self.tabs.setCurrentWidget(self.project_info_tab)
+        else:
+            self.tabs.setCurrentWidget(self.project_tab)
 
     @Slot()
     def update_project_icon(self, project_name, icon_path):
@@ -1233,6 +1709,8 @@ class MainWindow(QMainWindow):
             )
             event.ignore()
         else:
+            if hasattr(self, "reminder_monitor") and self.reminder_monitor is not None:
+                self.reminder_monitor.stop()
             try:
                 self.client.close()
             except Exception as e:
@@ -1297,7 +1775,17 @@ class MainWindow(QMainWindow):
             """)
 
 if __name__ == "__main__":
+    if is_windows():
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("gnumau.app.desktop")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
+    app.setApplicationName("GNU Mau")
+    app.setApplicationDisplayName("GNU Mau")
+    if hasattr(app, "setDesktopFileName"):
+        app.setDesktopFileName("gnu-mau")
     emoji_font = get_resource_path("assets/fonts/NotoColorEmoji.ttf")
     if os.path.exists(emoji_font):
         font_id = QFontDatabase.addApplicationFont(emoji_font)

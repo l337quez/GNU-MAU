@@ -24,7 +24,10 @@ from cli_anything.gnu_mau.core.todo import (
     list_todos, get_todo, create_todo, update_todo, delete_todo,
 )
 from cli_anything.gnu_mau.core.notes import (
-    list_notes, get_note, create_note, update_note, delete_note, rename_note,
+    list_notes, get_note, create_quick_note, update_quick_note, delete_quick_note,
+)
+from cli_anything.gnu_mau.core.vault import (
+    list_vault_docs, get_vault_doc, save_vault_doc, delete_vault_doc, rename_vault_doc,
 )
 from cli_anything.gnu_mau.core.diagrams import (
     list_diagrams, get_diagram, create_diagram, add_node, create_mindmap,
@@ -299,13 +302,13 @@ def todo_delete_cmd(ctx, todo_id):
 
 
 # ---------------------------------------------------------------------------
-# Note commands
+# Note commands (Mongita quick-note cards)
 # ---------------------------------------------------------------------------
 
 @cli.group("note")
 @click.pass_context
 def note_group(ctx):
-    """Manage Markdown and Rich Text notes."""
+    """Manage Mongita quick-note cards."""
     pass
 
 
@@ -313,7 +316,7 @@ def note_group(ctx):
 @click.option("-p", "--project", "project_id", default=None)
 @click.pass_context
 def note_list_cmd(ctx, project_id):
-    """List all notes for a project."""
+    """List all quick notes for a project."""
     db_path = ctx.obj.get("db_path")
     pid = _resolve_project(project_id, db_path=db_path)
     data = list_notes(pid, db_path=db_path)
@@ -322,61 +325,139 @@ def note_list_cmd(ctx, project_id):
 
 @note_group.command("new")
 @click.option("-p", "--project", "project_id", default=None)
-@click.option("-n", "--name", required=True, help="Note filename.")
-@click.option("--type", "note_type", type=click.Choice(["md", "txt"]),
-              default="md", help="Note format.")
+@click.option("-t", "--title", required=True, help="Quick note title.")
+@click.option("-c", "--content", default="", help="Quick note content.")
+@click.option("--pinned", is_flag=True, default=False, help="Pin note card.")
+@click.option("--color", default="", help="Card accent hex color.")
 @click.pass_context
-def note_new(ctx, project_id, name, note_type):
-    """Create a new note."""
-    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
-    data = create_note(pid, name, note_type=note_type)
+def note_new(ctx, project_id, title, content, pinned, color):
+    """Create a new quick note card."""
+    db_path = ctx.obj.get("db_path")
+    pid = _resolve_project(project_id, db_path=db_path)
+    data = create_quick_note(pid, title, content=content, pinned=pinned, color=color, db_path=db_path)
     _output(data, ctx.obj["as_json"])
 
 
 @note_group.command("show")
 @click.option("-p", "--project", "project_id", default=None)
-@click.argument("filename")
+@click.argument("identifier")
 @click.pass_context
-def note_show(ctx, project_id, filename):
-    """Display a note's content."""
+def note_show(ctx, project_id, identifier):
+    """Display a quick note card by ID or title."""
     db_path = ctx.obj.get("db_path")
     pid = _resolve_project(project_id, db_path=db_path)
-    data = get_note(pid, filename, db_path=db_path)
+    data = get_note(pid, identifier, db_path=db_path)
     _output(data, ctx.obj["as_json"])
 
 
-@note_group.command("write")
+@note_group.command("update")
 @click.option("-p", "--project", "project_id", default=None)
-@click.argument("filename")
-@click.option("-c", "--content", required=True, help="Note content.")
+@click.argument("identifier")
+@click.option("-t", "--title", default=None, help="New title.")
+@click.option("-c", "--content", default=None, help="New content.")
+@click.option("--pinned/--unpinned", default=None, help="Pin or unpin card.")
+@click.option("--color", default=None, help="Card accent hex color.")
 @click.pass_context
-def note_write(ctx, project_id, filename, content):
-    """Overwrite a note's content."""
-    pid = _resolve_project(project_id)
-    data = update_note(pid, filename, content)
+def note_update(ctx, project_id, identifier, title, content, pinned, color):
+    """Update a quick note card."""
+    db_path = ctx.obj.get("db_path")
+    pid = _resolve_project(project_id, db_path=db_path)
+    data = update_quick_note(
+        pid, identifier, title=title, content=content, pinned=pinned, color=color, db_path=db_path
+    )
     _output(data, ctx.obj["as_json"])
 
 
 @note_group.command("delete")
 @click.option("-p", "--project", "project_id", default=None)
-@click.argument("filename")
+@click.argument("identifier")
 @click.pass_context
-def note_delete_cmd(ctx, project_id, filename):
-    """Delete a note."""
-    pid = _resolve_project(project_id)
-    data = delete_note(pid, filename)
+def note_delete_cmd(ctx, project_id, identifier):
+    """Delete a quick note card."""
+    db_path = ctx.obj.get("db_path")
+    pid = _resolve_project(project_id, db_path=db_path)
+    data = delete_quick_note(pid, identifier, db_path=db_path)
     _output(data, ctx.obj["as_json"])
 
 
-@note_group.command("rename")
+# ---------------------------------------------------------------------------
+# Vault commands (.md documents)
+# ---------------------------------------------------------------------------
+
+@cli.group("vault")
+@click.pass_context
+def vault_group(ctx):
+    """Manage Markdown (.md) documents in the project Vault."""
+    pass
+
+
+@vault_group.command("list")
+@click.option("-p", "--project", "project_id", default=None)
+@click.pass_context
+def vault_list_cmd(ctx, project_id):
+    """List all .md documents in a project's Vault."""
+    db_path = ctx.obj.get("db_path")
+    pid = _resolve_project(project_id, db_path=db_path)
+    data = list_vault_docs(pid)
+    _output(data, ctx.obj["as_json"])
+
+
+@vault_group.command("new")
+@click.option("-p", "--project", "project_id", default=None)
+@click.option("-n", "--name", required=True, help="Markdown filename (.md).")
+@click.option("-c", "--content", default="", help="Initial Markdown content.")
+@click.option("--overwrite", is_flag=True, default=False, help="Overwrite if file exists.")
+@click.pass_context
+def vault_new(ctx, project_id, name, content, overwrite):
+    """Create a new .md document in the Vault."""
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
+    data = save_vault_doc(pid, name, content=content, overwrite=overwrite)
+    _output(data, ctx.obj["as_json"])
+
+
+@vault_group.command("show")
+@click.option("-p", "--project", "project_id", default=None)
+@click.argument("filename")
+@click.pass_context
+def vault_show(ctx, project_id, filename):
+    """Display a Vault .md document's content."""
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
+    data = get_vault_doc(pid, filename)
+    _output(data, ctx.obj["as_json"])
+
+
+@vault_group.command("write")
+@click.option("-p", "--project", "project_id", default=None)
+@click.argument("filename")
+@click.option("-c", "--content", required=True, help="Markdown content.")
+@click.pass_context
+def vault_write(ctx, project_id, filename, content):
+    """Create or overwrite a Vault .md document's content."""
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
+    data = save_vault_doc(pid, filename, content=content, overwrite=True)
+    _output(data, ctx.obj["as_json"])
+
+
+@vault_group.command("delete")
+@click.option("-p", "--project", "project_id", default=None)
+@click.argument("filename")
+@click.pass_context
+def vault_delete_cmd(ctx, project_id, filename):
+    """Delete a Vault .md document."""
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
+    data = delete_vault_doc(pid, filename)
+    _output(data, ctx.obj["as_json"])
+
+
+@vault_group.command("rename")
 @click.option("-p", "--project", "project_id", default=None)
 @click.argument("old_name")
 @click.argument("new_name")
 @click.pass_context
-def note_rename(ctx, project_id, old_name, new_name):
-    """Rename a note file."""
-    pid = _resolve_project(project_id)
-    data = rename_note(pid, old_name, new_name)
+def vault_rename(ctx, project_id, old_name, new_name):
+    """Rename a Vault .md document."""
+    pid = _resolve_project(project_id, db_path=ctx.obj.get("db_path"))
+    data = rename_vault_doc(pid, old_name, new_name)
     _output(data, ctx.obj["as_json"])
 
 

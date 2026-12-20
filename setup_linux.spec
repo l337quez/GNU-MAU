@@ -14,6 +14,7 @@ hiddenimports = [
     'PySide6.QtXml',
     'PySide6.QtOpenGL',
     'PySide6.QtSvg',
+    'PySide6.QtDBus',
     'mongita',
     'pymongo',
     'bson',
@@ -24,6 +25,8 @@ hiddenimports = [
     'kanban_view',
     'notes_cards_view',
     'mindmap_builder',
+    'project_reminder_tab',
+    'project_vault_tab',
 ]
 
 a = Analysis(

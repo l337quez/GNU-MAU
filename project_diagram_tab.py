@@ -19,7 +19,11 @@ from qtpynodeeditor.port import Port
 from qtpynodeeditor.node_painter import NodePainter
 from qtpynodeeditor.node_geometry import NodeGeometry
 from qtpynodeeditor.connection_painter import ConnectionPainter
-from qtpy.QtGui import QPolygonF, QPen, QPixmap, QColor, QImage, QPainter
+from qtpynodeeditor.connection_geometry import ConnectionGeometry
+from qtpynodeeditor.connection_graphics_object import ConnectionGraphicsObject
+from qtpy.QtGui import (QPolygonF, QPen, QPixmap, QColor, QImage, QPainter,
+                        QPainterPath, QPainterPathStroker)
+from qtpy.QtWidgets import QGraphicsObject
 from qtpy.QtCore import QPointF, QSize, QRectF
 import math
 HAS_NODE_EDITOR = True
@@ -69,6 +73,12 @@ def _patched_conn_init(self, port_a, port_b=None, **kwargs):
             for c in hidden_in_connections:
                 if c not in in_port._connections:
                     in_port._connections.append(c)
+    if hasattr(self, "geometry") and self.geometry is not None:
+        self.geometry._connection = self
+        if not hasattr(self.geometry, "_route_offset"):
+            self.geometry._route_offset = QPointF(0.0, 0.0)
+        if not hasattr(self.geometry, "_route_mode"):
+            self.geometry._route_mode = None
 
 Connection.__init__ = _patched_conn_init
 
@@ -94,7 +104,11 @@ NodeDataModel.__init__ = _fixed_node_data_model_init
 
 # --- Patch for serialization to avoid recursion ---
 def _fixed_flow_scene_getstate__(self):
-    data = {"nodes": [], "connections": []}
+    data = {
+        "route_mode": getattr(self, "_route_mode", "bezier"),
+        "nodes": [],
+        "connections": [],
+    }
     
     # Robust iteration over nodes
     nodes_source = self.nodes
@@ -119,12 +133,22 @@ def _fixed_flow_scene_getstate__(self):
                 "in_id": str(in_port.node.id),
                 "in_index": in_port.index
             }
+            geom = getattr(conn, "geometry", None)
+            offset = getattr(geom, "_route_offset", None) if geom else None
+            if offset is not None and (abs(offset.x()) > 0.1 or abs(offset.y()) > 0.1):
+                conn_data["offset"] = {"x": round(float(offset.x()), 2), "y": round(float(offset.y()), 2)}
+            conn_mode = getattr(geom, "_route_mode", None) if geom else None
+            if conn_mode in ("bezier", "orthogonal"):
+                conn_data["route_mode"] = conn_mode
             data["connections"].append(conn_data)
     return data
 
 def _debug_flow_scene_setstate(self, data):
     print("DEBUG: _debug_flow_scene_setstate called")
     self.clear_scene()
+    self._route_mode = data.get("route_mode", "bezier")
+    if self._route_mode not in ("bezier", "orthogonal"):
+        self._route_mode = "bezier"
     node_map = {}
     
     # Restore nodes
@@ -172,8 +196,17 @@ def _debug_flow_scene_setstate(self, data):
                 ins = get_ports(in_node, PortType.input)
                 
                 if conn_data["out_index"] < len(outs) and conn_data["in_index"] < len(ins):
-                    self.create_connection(port_a=outs[conn_data["out_index"]], 
-                                         port_b=ins[conn_data["in_index"]])
+                    conn = self.create_connection(port_a=outs[conn_data["out_index"]], 
+                                                  port_b=ins[conn_data["in_index"]])
+                    if conn and getattr(conn, "geometry", None):
+                        off = conn_data.get("offset")
+                        if isinstance(off, dict):
+                            conn.geometry._route_offset = QPointF(float(off.get("x", 0.0)), float(off.get("y", 0.0)))
+                        conn_mode = conn_data.get("route_mode")
+                        if conn_mode in ("bezier", "orthogonal"):
+                            conn.geometry._route_mode = conn_mode
+                        conn.graphics_object.set_geometry_changed()
+                        conn.graphics_object.update()
                 else:
                     print(f"Index out of range for connection: out {conn_data['out_index']}/{len(outs)}, in {conn_data['in_index']}/{len(ins)}")
             except Exception as e:
@@ -304,11 +337,149 @@ def _patched_draw_filled_connection_points(painter, geom, state, model, node_sty
 NodePainter.draw_connection_points = staticmethod(_patched_draw_connection_points)
 NodePainter.draw_filled_connection_points = staticmethod(_patched_draw_filled_connection_points)
 
-# --- Patch for Connection Line Styles ---
+# --- Patch for Connection Line Styles, Smart Routing & Interactive Dragging ---
+def _get_effective_route_mode(geom, connection=None) -> str:
+    mode = getattr(geom, "_route_mode", None)
+    if mode in ("bezier", "orthogonal"):
+        return mode
+    conn = connection or getattr(geom, "_connection", None)
+    if conn is not None:
+        cgo = getattr(conn, "graphics_object", None)
+        scene = getattr(cgo, "_scene", None) if cgo is not None else None
+        scene_mode = getattr(scene, "_route_mode", None)
+        if scene_mode in ("bezier", "orthogonal"):
+            return scene_mode
+    return "bezier"
+
+
+def _rounded_polyline_path(points: list[QPointF], radius: float = 10.0) -> QPainterPath:
+    path = QPainterPath(points[0])
+    if len(points) < 2:
+        return path
+    if len(points) == 2:
+        path.lineTo(points[1])
+        return path
+
+    for i in range(1, len(points) - 1):
+        p_prev = points[i - 1]
+        p_curr = points[i]
+        p_next = points[i + 1]
+
+        v1 = QPointF(p_curr.x() - p_prev.x(), p_curr.y() - p_prev.y())
+        v2 = QPointF(p_next.x() - p_curr.x(), p_next.y() - p_curr.y())
+        len1 = math.hypot(v1.x(), v1.y())
+        len2 = math.hypot(v2.x(), v2.y())
+        if len1 < 1e-3 or len2 < 1e-3:
+            path.lineTo(p_curr)
+            continue
+
+        r = min(radius, len1 * 0.45, len2 * 0.45)
+        entry = QPointF(p_curr.x() - (v1.x() / len1) * r, p_curr.y() - (v1.y() / len1) * r)
+        exit_pt = QPointF(p_curr.x() + (v2.x() / len2) * r, p_curr.y() + (v2.y() / len2) * r)
+        path.lineTo(entry)
+        path.quadTo(p_curr, exit_pt)
+
+    path.lineTo(points[-1])
+    return path
+
+
+def _build_connection_path(geom, connection=None) -> tuple[QPainterPath, QPointF]:
+    """Construye el trazado (curvo u ortogonal) considerando desplazamiento manual y devolviendo (path, handle_pt)."""
+    conn = connection or getattr(geom, "_connection", None)
+    source, sink = geom.source, geom.sink
+    requires_port = bool(conn and getattr(conn, "requires_port", False))
+    offset = QPointF(0.0, 0.0) if requires_port else getattr(geom, "_route_offset", QPointF(0.0, 0.0))
+
+    out_node = conn.get_node(PortType.output) if conn else None
+    in_node = conn.get_node(PortType.input) if conn else None
+    is_mindmap_conn = bool(
+        (out_node and getattr(out_node.model, "name", "") == "MindMapNode")
+        or (in_node and getattr(in_node.model, "name", "") == "MindMapNode")
+    )
+    mode = _get_effective_route_mode(geom, conn)
+
+    if mode == "orthogonal" and not requires_port:
+        out_dir = 1.0
+        in_dir = -1.0
+        if is_mindmap_conn and conn is not None:
+            if conn.get_port_index(PortType.output) == 1:
+                out_dir = -1.0
+            if conn.get_port_index(PortType.input) == 1:
+                in_dir = 1.0
+
+        dx = (sink.x() - source.x()) * out_dir
+        if dx >= 0.0 and abs(offset.y()) <= 8.0 and (dx >= 20.0 or abs(sink.y() - source.y()) < 20.0):
+            mid_x = (source.x() + sink.x()) * 0.5 + offset.x()
+            pts = [source, QPointF(mid_x, source.y()), QPointF(mid_x, sink.y()), sink]
+            handle = QPointF(mid_x, (source.y() + sink.y()) * 0.5)
+        else:
+            stub = 24.0
+            out_x = source.x() + out_dir * stub
+            in_x = sink.x() + in_dir * stub
+            detour_y = (source.y() + sink.y()) * 0.5 + offset.y()
+            if dx < 0.0 and abs(sink.y() - source.y()) < 24.0 and abs(offset.y()) < 1.0:
+                detour_y -= 56.0
+            pts = [
+                source,
+                QPointF(out_x, source.y()),
+                QPointF(out_x, detour_y),
+                QPointF(in_x, detour_y),
+                QPointF(in_x, sink.y()),
+                sink,
+            ]
+            handle = QPointF((out_x + in_x) * 0.5, detour_y)
+        return _rounded_polyline_path(pts, radius=10.0), handle
+
+    if is_mindmap_conn:
+        dx = max(18.0, abs(sink.x() - source.x()) * 0.48)
+        dir_sign = 1.0 if sink.x() >= source.x() else -1.0
+        c1 = QPointF(source.x() + dir_sign * dx, source.y())
+        c2 = QPointF(sink.x() - dir_sign * dx, sink.y())
+    else:
+        x_dist = sink.x() - source.x()
+        if x_dist >= 12.0:
+            dx = max(36.0, min(180.0, x_dist * 0.5))
+            c1 = QPointF(source.x() + dx, source.y())
+            c2 = QPointF(sink.x() - dx, sink.y())
+        else:
+            dx = max(44.0, min(130.0, 44.0 + abs(x_dist) * 0.25))
+            y_diff = sink.y() - source.y()
+            vy = -44.0 if abs(y_diff) < 52.0 else (24.0 if y_diff > 0 else -24.0)
+            c1 = QPointF(source.x() + dx, source.y() + vy)
+            c2 = QPointF(sink.x() - dx, sink.y() - vy)
+
+    # Escala 4/3 para que B(0.5) siga exactamente el cursor al arrastrar el conector
+    c1 = QPointF(c1.x() + offset.x() * (4.0 / 3.0), c1.y() + offset.y() * (4.0 / 3.0))
+    c2 = QPointF(c2.x() + offset.x() * (4.0 / 3.0), c2.y() + offset.y() * (4.0 / 3.0))
+    cubic = QPainterPath(source)
+    cubic.cubicTo(c1, c2, sink)
+    return cubic, cubic.pointAtPercent(0.5)
+
+
+def _patched_conn_bounding_rect(self) -> QRectF:
+    path, _ = _build_connection_path(self)
+    return path.boundingRect().adjusted(-18.0, -18.0, 18.0, 18.0)
+
+
+ConnectionGeometry.bounding_rect = property(_patched_conn_bounding_rect)
+
+
+def _patched_cubic_path(geom):
+    path, _ = _build_connection_path(geom)
+    return path
+
+
+def _patched_get_painter_stroke(geom):
+    path, _ = _build_connection_path(geom)
+    stroker = QPainterPathStroker()
+    stroker.setWidth(12.0)
+    return stroker.createStroke(path)
+
+
 def _patched_draw_normal_line(painter, connection, style):
-    if connection.requires_port: return
-    
-    # Get configuration from output port
+    if connection.requires_port:
+        return
+
     out_node = connection.get_node(PortType.output)
     in_node = connection.get_node(PortType.input)
     out_port_index = connection.get_port_index(PortType.output)
@@ -320,8 +491,10 @@ def _patched_draw_normal_line(painter, connection, style):
     if out_node and hasattr(out_node.model, '_port_config'):
         config = out_node.model._port_config.get(PortType.output, {}).get(out_port_index, {})
         style_name = config.get('line_style', 'solid')
-        if style_name == 'dashed': line_style = Qt.DashLine
-        elif style_name == 'dotted': line_style = Qt.DotLine
+        if style_name == 'dashed':
+            line_style = Qt.DashLine
+        elif style_name == 'dotted':
+            line_style = Qt.DotLine
 
     normal_color = style.get_normal_color()
     if is_mindmap_conn:
@@ -334,41 +507,163 @@ def _patched_draw_normal_line(painter, connection, style):
             normal_color = QColor(branch_hex)
     elif style.use_data_defined_colors:
         normal_color = style.get_normal_color(connection.data_type(PortType.output).id)
-    
+
     geom = connection.geometry
+    selected = connection.graphics_object.isSelected()
     p = QPen(normal_color)
     p.setWidthF(2.4 if is_mindmap_conn else style.line_width)
     p.setStyle(line_style)
     p.setCapStyle(Qt.RoundCap)
-    
-    if connection.graphics_object.isSelected():
+    p.setJoinStyle(Qt.RoundJoin)
+
+    if selected:
         p.setColor(style.selected_color)
         if is_mindmap_conn:
             p.setWidthF(3.2)
-        
+
     painter.setPen(p)
     painter.setBrush(Qt.NoBrush)
-    
-    # Cubic path
-    source, sink = geom.source, geom.sink
-    if is_mindmap_conn:
-        dx = max(18.0, abs(sink.x() - source.x()) * 0.48)
-        if sink.x() >= source.x():
-            c1 = QPointF(source.x() + dx, source.y())
-            c2 = QPointF(sink.x() - dx, sink.y())
-        else:
-            c1 = QPointF(source.x() - dx, source.y())
-            c2 = QPointF(sink.x() + dx, sink.y())
-    else:
-        c1, c2 = geom.points_c1_c2()
-    from qtpy.QtGui import QPainterPath
-    cubic = QPainterPath(source)
-    cubic.cubicTo(c1, c2, sink)
-    painter.drawPath(cubic)
+
+    path, handle_pt = _build_connection_path(geom, connection)
+    painter.drawPath(path)
+
+    # Indicador visual discreto para arrastrar el punto medio del conector
+    if selected or getattr(geom, "hovered", False):
+        painter.save()
+        painter.setPen(QPen(QColor("#3b82f6"), 2.0))
+        painter.setBrush(QColor("#ffffff"))
+        painter.drawEllipse(handle_pt, 5.0, 5.0)
+        painter.restore()
+
 
 import qtpynodeeditor.connection_painter as _cp_mod
+_cp_mod.cubic_path = _patched_cubic_path
 _cp_mod.draw_normal_line = _patched_draw_normal_line
 ConnectionPainter.draw_normal_line = staticmethod(_patched_draw_normal_line)
+ConnectionPainter.get_painter_stroke = staticmethod(_patched_get_painter_stroke)
+
+_orig_cgo_mouse_press = ConnectionGraphicsObject.mousePressEvent
+_orig_cgo_mouse_move = ConnectionGraphicsObject.mouseMoveEvent
+_orig_cgo_mouse_release = ConnectionGraphicsObject.mouseReleaseEvent
+_orig_cgo_hover_enter = ConnectionGraphicsObject.hoverEnterEvent
+_orig_cgo_hover_leave = ConnectionGraphicsObject.hoverLeaveEvent
+
+
+def _cgo_hover_enter(self, event):
+    _orig_cgo_hover_enter(self, event)
+    if not self._connection.requires_port:
+        self.setCursor(Qt.OpenHandCursor)
+
+
+def _cgo_hover_leave(self, event):
+    _orig_cgo_hover_leave(self, event)
+    self.unsetCursor()
+
+
+def _cgo_mouse_press(self, event):
+    if not self._connection.requires_port and event.button() == Qt.LeftButton:
+        self._route_drag_active = True
+        self._route_drag_moved = False
+        self._route_drag_start_scene = event.scenePos()
+        self._route_drag_start_offset = QPointF(getattr(self._geometry, "_route_offset", QPointF(0.0, 0.0)))
+        self.setCursor(Qt.ClosedHandCursor)
+        _orig_cgo_mouse_press(self, event)
+        event.accept()
+        return
+    self._route_drag_active = False
+    _orig_cgo_mouse_press(self, event)
+
+
+def _cgo_mouse_move(self, event):
+    if getattr(self, "_route_drag_active", False):
+        delta = event.scenePos() - self._route_drag_start_scene
+        if delta.manhattanLength() > 3.0 or getattr(self, "_route_drag_moved", False):
+            self._route_drag_moved = True
+            self.prepareGeometryChange()
+            self._geometry._route_offset = self._route_drag_start_offset + delta
+            self.update()
+        event.accept()
+        return
+    _orig_cgo_mouse_move(self, event)
+
+
+def _cgo_mouse_release(self, event):
+    if getattr(self, "_route_drag_active", False):
+        self._route_drag_active = False
+        self.setCursor(Qt.OpenHandCursor)
+        QGraphicsObject.mouseReleaseEvent(self, event)
+        if getattr(self, "_route_drag_moved", False):
+            cb = getattr(self._scene, "_route_save_callback", None)
+            if callable(cb):
+                cb()
+        event.accept()
+        return
+    _orig_cgo_mouse_release(self, event)
+
+
+def _cgo_mouse_double_click(self, event):
+    if not self._connection.requires_port and event.button() == Qt.LeftButton:
+        self.prepareGeometryChange()
+        self._geometry._route_offset = QPointF(0.0, 0.0)
+        self.update()
+        cb = getattr(self._scene, "_route_save_callback", None)
+        if callable(cb):
+            cb()
+        event.accept()
+        return
+    QGraphicsObject.mouseDoubleClickEvent(self, event)
+
+
+def _cgo_context_menu(self, event):
+    if self._connection.requires_port:
+        return
+    menu = QMenu()
+    curr_mode = _get_effective_route_mode(self._geometry, self._connection)
+
+    curve_act = menu.addAction(tr("conn_style_curve", "Curved Path"))
+    curve_act.setCheckable(True)
+    curve_act.setChecked(curr_mode == "bezier")
+
+    ortho_act = menu.addAction(tr("conn_style_ortho", "Orthogonal Path"))
+    ortho_act.setCheckable(True)
+    ortho_act.setChecked(curr_mode == "orthogonal")
+
+    reset_act = menu.addAction(tr("conn_reset_route", "Reset Connector Path"))
+    menu.addSeparator()
+    delete_act = menu.addAction(tr("conn_delete", "Delete Connection"))
+
+    chosen = menu.exec(event.screenPos())
+    if chosen == curve_act:
+        self.prepareGeometryChange()
+        self._geometry._route_mode = "bezier"
+        self.update()
+    elif chosen == ortho_act:
+        self.prepareGeometryChange()
+        self._geometry._route_mode = "orthogonal"
+        self.update()
+    elif chosen == reset_act:
+        self.prepareGeometryChange()
+        self._geometry._route_offset = QPointF(0.0, 0.0)
+        self._geometry._route_mode = None
+        self.update()
+    elif chosen == delete_act:
+        self._scene.delete_connection(self._connection)
+        return
+    else:
+        return
+
+    cb = getattr(self._scene, "_route_save_callback", None)
+    if callable(cb):
+        cb()
+
+
+ConnectionGraphicsObject.hoverEnterEvent = _cgo_hover_enter
+ConnectionGraphicsObject.hoverLeaveEvent = _cgo_hover_leave
+ConnectionGraphicsObject.mousePressEvent = _cgo_mouse_press
+ConnectionGraphicsObject.mouseMoveEvent = _cgo_mouse_move
+ConnectionGraphicsObject.mouseReleaseEvent = _cgo_mouse_release
+ConnectionGraphicsObject.mouseDoubleClickEvent = _cgo_mouse_double_click
+ConnectionGraphicsObject.contextMenuEvent = _cgo_context_menu
 
 _original_paint = NodePainter.paint
 
@@ -1102,19 +1397,19 @@ class MindMapNodeModel(NodeDataModel):
 class NewDiagramDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("New Diagram")
+        self.setWindowTitle(tr("new_diagram_title", "New Diagram"))
         self.setFixedWidth(300)
         layout = QVBoxLayout(self)
 
-        layout.addWidget(QLabel("Diagram Name:"))
+        layout.addWidget(QLabel(tr("diagram_name_label", "Diagram Name:")))
         self.name_input = QLineEdit()
-        self.name_input.setPlaceholderText("Enter diagram name...")
+        self.name_input.setPlaceholderText(tr("diagram_name_placeholder", "Enter diagram name..."))
         layout.addWidget(self.name_input)
 
-        layout.addWidget(QLabel("Diagram Type:"))
+        layout.addWidget(QLabel(tr("diagram_type_label", "Diagram Type:")))
         self.type_combo = QComboBox()
-        self.type_combo.addItem("Advanced Architecture", "Advanced Architecture")
-        self.type_combo.addItem("Basic Flowchart", "Basic Flowchart")
+        self.type_combo.addItem(tr("diagram_type_arch", "Advanced Architecture"), "Advanced Architecture")
+        self.type_combo.addItem(tr("diagram_type_flow", "Basic Flowchart"), "Basic Flowchart")
         self.type_combo.addItem(tr("diagram_type_mindmap", "Mind Map"), "Mind Map")
         layout.addWidget(self.type_combo)
 
@@ -1244,37 +1539,39 @@ class ProjectDiagramTab(QWidget):
         self.editor_layout = QVBoxLayout(self.editor_group)
         
         self.toolbar = QHBoxLayout()
+        self.toolbar.setSpacing(6)
         self.new_btn = QPushButton(tr("new_diagram", "New"))
         self.new_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
         self.new_btn.setIconSize(QSize(14, 14))
         self.new_btn.setFixedHeight(32)
         self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.new_btn.setFocusPolicy(Qt.NoFocus)
         self.new_btn.clicked.connect(self.create_new_diagram)
 
-        self.center_btn = QPushButton(tr("center_view", "Center View"))
-        self.center_btn.setIcon(get_fa_icon("crosshairs", color="#9cdcfe", size=14))
-        self.center_btn.setIconSize(QSize(14, 14))
-        self.center_btn.setFixedHeight(32)
+        self.center_btn = QPushButton()
         self.center_btn.clicked.connect(self.center_view)
-        
-        self.clear_btn = QPushButton(tr("clear_scene", "Clear Scene"))
-        self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
-        self.clear_btn.setIconSize(QSize(14, 14))
-        self.clear_btn.setFixedHeight(32)
+
+        self.smart_route_btn = QPushButton()
+        self.smart_route_btn.clicked.connect(self.smart_route_connections)
+
+        self.auto_layout_btn = QPushButton()
+        self.auto_layout_btn.clicked.connect(self.auto_arrange_nodes)
+
+        self.route_style_btn = QPushButton()
+        self.route_style_btn.clicked.connect(self.toggle_route_style)
+
+        self.export_img_btn = QPushButton()
+        self.export_img_btn.clicked.connect(self.export_diagram_as_image)
+
+        self.clear_btn = QPushButton()
         self.clear_btn.clicked.connect(self.clear_scene)
         
-        self.export_img_btn = QPushButton(tr("export_image", "Export Image"))
-        self.export_img_btn.setIcon(get_fa_icon("file-export", color="#9cdcfe", size=14))
-        self.export_img_btn.setIconSize(QSize(14, 14))
-        self.export_img_btn.setFixedHeight(32)
-        self.export_img_btn.clicked.connect(self.export_diagram_as_image)
-        
         self.toolbar.addWidget(self.new_btn)
-        self.toolbar.addSpacing(10)
         self.toolbar.addWidget(self.center_btn)
-        self.toolbar.addSpacing(10)
+        self.toolbar.addWidget(self.smart_route_btn)
+        self.toolbar.addWidget(self.auto_layout_btn)
+        self.toolbar.addWidget(self.route_style_btn)
         self.toolbar.addWidget(self.export_img_btn)
-        self.toolbar.addSpacing(10)
         self.toolbar.addWidget(self.clear_btn)
         self.toolbar.addStretch()
         self.editor_layout.addLayout(self.toolbar)
@@ -1283,8 +1580,8 @@ class ProjectDiagramTab(QWidget):
         self._current_diagram_type = "Advanced Architecture"
         self.registry = self.register_models()
         self.scene = FlowScene(registry=self.registry)
-        self.scene.node_context_menu.connect(self.show_node_context_menu)
-        self.scene.node_created.connect(self.on_node_created)
+        self._attach_scene_hooks(self.scene)
+        self._refresh_toolbar_styles()
         self.view = FlowView(self.scene)
         self.view.viewport().installEventFilter(self)
         self.editor_layout.addWidget(self.view)
@@ -1348,17 +1645,7 @@ class ProjectDiagramTab(QWidget):
         if not hasattr(self, "new_btn"):
             return
         self.new_btn.setText(tr("new_diagram", "New"))
-        self.new_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
-        self.new_btn.setIconSize(QSize(14, 14))
-        self.center_btn.setText(tr("center_view", "Center View"))
-        self.center_btn.setIcon(get_fa_icon("crosshairs", color="#9cdcfe", size=14))
-        self.center_btn.setIconSize(QSize(14, 14))
-        self.export_img_btn.setText(tr("export_image", "Export Image"))
-        self.export_img_btn.setIcon(get_fa_icon("file-export", color="#9cdcfe", size=14))
-        self.export_img_btn.setIconSize(QSize(14, 14))
-        self.clear_btn.setText(tr("clear_scene", "Clear Scene"))
-        self.clear_btn.setIcon(get_fa_icon("broom", color="#9cdcfe", size=14))
-        self.clear_btn.setIconSize(QSize(14, 14))
+        self._refresh_toolbar_styles()
         self.select_all_checkbox.setText(tr("select_all"))
         self._update_selection_controls()
         if self.confirmation_widget.isVisible():
@@ -1508,7 +1795,7 @@ class ProjectDiagramTab(QWidget):
         self._prompt_delete_items(checked_items)
 
     def set_project_id(self, project_id):
-        self.project_id = str(project_id)
+        self.project_id = str(project_id) if project_id else None
         self.cancel_delete()
         self.diagrams_list.clear()
         self.clear_scene()
@@ -1546,7 +1833,11 @@ class ProjectDiagramTab(QWidget):
                 self.main_window.display_project_info(first_item)
                 self.main_window.tabs.setCurrentWidget(self)
             else:
-                QMessageBox.warning(self, "Advertencia", "Debe tener un proyecto seleccionado para guardar el diagrama.")
+                QMessageBox.warning(
+                    self,
+                    tr("warning", "Warning"),
+                    tr("diagram_select_project", "Select a project before creating a diagram."),
+                )
                 return
 
         dialog = NewDiagramDialog(self)
@@ -1594,18 +1885,12 @@ class ProjectDiagramTab(QWidget):
                 # We update the scene to reflect only the allowed node models
                 old_scene = self.scene
                 self.scene = FlowScene(registry=self.registry)
-                self.scene.node_context_menu.connect(self.show_node_context_menu)
-                self.scene.node_created.connect(self.on_node_created)
-                
-                # Auto-save connections
-                self.scene.node_deleted.connect(self.save_current_diagram)
-                self.scene.connection_created.connect(self.save_current_diagram)
-                self.scene.connection_deleted.connect(self.save_current_diagram)
-                self.scene.node_moved.connect(self.save_current_diagram)
+                self._attach_scene_hooks(self.scene, connect_autosave=True)
                 
                 self.view.setScene(self.scene)
                 
                 self.scene.__setstate__(data)
+                self._update_route_style_btn()
                 for n in self.scene.nodes.values():
                     if n.model.name == "GroupNode":
                         n.graphics_object.setZValue(-10)
@@ -1618,7 +1903,11 @@ class ProjectDiagramTab(QWidget):
 
             except Exception as e:
                 import traceback; traceback.print_exc()
-                QMessageBox.critical(self, "Error", f"Could not load diagram: {e}")
+                QMessageBox.critical(
+                    self,
+                    tr("error", "Error"),
+                    tr("diagram_load_error", "Could not load diagram: {error}").format(error=e),
+                )
 
     @Slot()
     def save_current_diagram(self):
@@ -1629,11 +1918,486 @@ class ProjectDiagramTab(QWidget):
                 with open(self.current_diagram_file, 'w', encoding='utf-8') as f:
                     json.dump(data, f, indent=4)
             except Exception as e:
-                QMessageBox.critical(self, "Error", f"Could not save diagram: {e}")
+                QMessageBox.critical(
+                    self,
+                    tr("error", "Error"),
+                    tr("diagram_save_error", "Could not save diagram: {error}").format(error=e),
+                )
 
     @Slot()
     def clear_scene(self):
         self.scene.clear_scene()
+
+    def _attach_scene_hooks(self, scene, connect_autosave: bool = False):
+        if not hasattr(scene, "_route_mode"):
+            scene._route_mode = "bezier"
+        scene._route_save_callback = self.save_current_diagram
+        scene.node_context_menu.connect(self.show_node_context_menu)
+        scene.node_created.connect(self.on_node_created)
+        if connect_autosave:
+            scene.node_deleted.connect(self.save_current_diagram)
+            scene.connection_created.connect(self.save_current_diagram)
+            scene.connection_deleted.connect(self.save_current_diagram)
+            scene.node_moved.connect(self.save_current_diagram)
+
+    def _style_toolbar_icon_btn(
+        self, btn: QPushButton, icon_name: str, tooltip: str, *, active: bool = False
+    ):
+        """Configura un botón cuadrado solo-icono de 32x32 con hover adaptativo al tema."""
+        is_dark = is_widget_dark(self)
+        if active:
+            icon_color = "#3b82f6"
+            rest_bg = "rgba(59, 130, 246, 0.16)"
+            rest_border = "1px solid rgba(59, 130, 246, 0.45)"
+        else:
+            icon_color = "#cbd5e1" if is_dark else "#475569"
+            rest_bg = "rgba(128, 128, 128, 0.10)"
+            rest_border = "1px solid rgba(128, 128, 128, 0.22)"
+
+        hover_bg = "rgba(59, 130, 246, 0.18)" if is_dark else "rgba(59, 130, 246, 0.12)"
+        pressed_bg = "rgba(59, 130, 246, 0.28)" if is_dark else "rgba(59, 130, 246, 0.22)"
+
+        btn.setText("")
+        btn.setFixedSize(32, 32)
+        btn.setIcon(get_fa_icon(icon_name, color=icon_color, size=15))
+        btn.setIconSize(QSize(15, 15))
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFocusPolicy(Qt.NoFocus)
+        btn.setToolTip(tooltip)
+        btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: {rest_bg};
+                border: {rest_border};
+                border-radius: 6px;
+                padding: 0px;
+                margin: 0px;
+                min-width: 30px;
+                max-width: 30px;
+                min-height: 30px;
+                max-height: 30px;
+            }}
+            QPushButton:hover {{
+                background-color: {hover_bg};
+                border: 1px solid rgba(59, 130, 246, 0.55);
+            }}
+            QPushButton:pressed {{
+                background-color: {pressed_bg};
+                border: 1px solid #3b82f6;
+                padding: 0px;
+            }}
+            """
+        )
+
+    def _refresh_toolbar_styles(self):
+        if not hasattr(self, "new_btn"):
+            return
+        is_dark = is_widget_dark(self)
+        new_hover = "rgba(128, 128, 128, 0.24)" if is_dark else "rgba(15, 23, 42, 0.10)"
+        new_pressed = "rgba(128, 128, 128, 0.34)" if is_dark else "rgba(15, 23, 42, 0.16)"
+        self.new_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        self.new_btn.setIconSize(QSize(14, 14))
+        self.new_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: rgba(128, 128, 128, 0.12);
+                border: 1px solid rgba(128, 128, 128, 0.25);
+                border-radius: 6px;
+                padding: 4px 12px;
+                font-size: 12px;
+                font-weight: 600;
+            }}
+            QPushButton:hover {{
+                background-color: {new_hover};
+                border: 1px solid rgba(59, 130, 246, 0.50);
+            }}
+            QPushButton:pressed {{
+                background-color: {new_pressed};
+                padding: 4px 12px;
+            }}
+            """
+        )
+        self._style_toolbar_icon_btn(
+            self.center_btn, "crosshairs", tr("center_view", "Center View")
+        )
+        self._style_toolbar_icon_btn(
+            self.smart_route_btn,
+            "wand-magic-sparkles",
+            tr("smart_route_tooltip", "Intelligently route connections to avoid crossing nodes and overlaps"),
+        )
+        self._style_toolbar_icon_btn(
+            self.auto_layout_btn,
+            "sitemap",
+            tr("auto_arrange_tooltip", "Automatically arrange nodes and optimize all connections"),
+        )
+        self._update_route_style_btn()
+        self._style_toolbar_icon_btn(
+            self.export_img_btn, "file-export", tr("export_image", "Export Image")
+        )
+        self._style_toolbar_icon_btn(
+            self.clear_btn, "broom", tr("clear_scene", "Clear Scene")
+        )
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            if hasattr(self, "new_btn"):
+                self._refresh_toolbar_styles()
+                QTimer.singleShot(0, self._refresh_toolbar_styles)
+        super().changeEvent(event)
+
+    def _update_route_style_btn(self):
+        if not hasattr(self, "route_style_btn") or not hasattr(self, "scene"):
+            return
+        mode = getattr(self.scene, "_route_mode", "bezier")
+        base_tip = tr(
+            "route_style_tooltip",
+            "Switch connector path style between smooth curve and orthogonal",
+        )
+        if mode == "orthogonal":
+            mode_label = tr("route_style_ortho", "Orthogonal")
+            self._style_toolbar_icon_btn(
+                self.route_style_btn, "route", f"{mode_label} — {base_tip}", active=True
+            )
+        else:
+            mode_label = tr("route_style_curve", "Curved")
+            self._style_toolbar_icon_btn(
+                self.route_style_btn, "bezier-curve", f"{mode_label} — {base_tip}", active=False
+            )
+
+    @Slot()
+    def toggle_route_style(self):
+        if not hasattr(self, "scene"):
+            return
+        current = getattr(self.scene, "_route_mode", "bezier")
+        new_mode = "orthogonal" if current == "bezier" else "bezier"
+        self.scene._route_mode = new_mode
+        for conn in self.scene.connections:
+            if getattr(conn, "geometry", None) is not None:
+                conn.geometry._route_mode = None
+                conn.graphics_object.set_geometry_changed()
+                conn.graphics_object.update()
+        self._update_route_style_btn()
+        self.scene.update()
+        self.save_current_diagram()
+
+    @Slot()
+    def smart_route_connections(self, silent: bool = False):
+        """Enruta inteligentemente todas las conexiones evitando solapamientos y cruces sobre nodos."""
+        if not hasattr(self, "scene") or not self.scene.connections:
+            return
+
+        nodes_map = self.scene.nodes
+        nodes_list = list(nodes_map.values() if isinstance(nodes_map, dict) else nodes_map)
+        node_rects = {}
+        for n in nodes_list:
+            if getattr(n.model, "name", "") == "GroupNode":
+                continue
+            pos = n.graphics_object.pos()
+            w = max(40.0, float(n.geometry.width))
+            h = max(30.0, float(n.geometry.height))
+            node_rects[n] = QRectF(pos.x(), pos.y(), w, h).adjusted(-14.0, -14.0, 14.0, 14.0)
+
+        conns = [c for c in self.scene.connections if c.is_complete]
+        if not conns:
+            return
+
+        # Agrupar conexiones paralelas o bidireccionales entre el mismo par de nodos
+        pair_groups = {}
+        for conn in conns:
+            out_n = conn.get_node(PortType.output)
+            in_n = conn.get_node(PortType.input)
+            key = tuple(sorted((id(out_n), id(in_n))))
+            pair_groups.setdefault(key, []).append(conn)
+
+        lane_offsets = {}
+        for group in pair_groups.values():
+            count = len(group)
+            if count == 1:
+                lane_offsets[id(group[0])] = QPointF(0.0, 0.0)
+            else:
+                step = 28.0
+                start = -step * (count - 1) / 2.0
+                for idx, conn in enumerate(group):
+                    lane_offsets[id(conn)] = QPointF(0.0, start + idx * step)
+
+        placed_handles = []
+        sample_ts = [i / 16.0 for i in range(1, 16)]
+
+        def _score_offset(conn, out_n, in_n, cand_off: QPointF):
+            conn.geometry._route_offset = cand_off
+            path, handle = _build_connection_path(conn.geometry, conn)
+            pts = [path.pointAtPercent(t) for t in sample_ts]
+            obstacle_hits = 0
+            hit_rects = []
+            for idx_pt, pt in enumerate(pts):
+                for n, rect in node_rects.items():
+                    if n is out_n or n is in_n:
+                        # Penalizar si el tramo central atraviesa los propios extremos (retornos)
+                        if 3 <= idx_pt <= 11 and rect.contains(pt):
+                            obstacle_hits += 1
+                            hit_rects.append(rect)
+                        continue
+                    if rect.contains(pt):
+                        obstacle_hits += 1
+                        hit_rects.append(rect)
+
+            overlap_penalty = 0.0
+            for prev_h in placed_handles:
+                dist = math.hypot(handle.x() - prev_h.x(), handle.y() - prev_h.y())
+                if dist < 24.0:
+                    overlap_penalty += (24.0 - dist)
+
+            cost = obstacle_hits * 10000.0 + overlap_penalty * 35.0 + cand_off.manhattanLength() * 0.4
+            return cost, obstacle_hits, hit_rects, handle
+
+        for conn in conns:
+            conn.graphics_object.move()
+            out_n = conn.get_node(PortType.output)
+            in_n = conn.get_node(PortType.input)
+            base_off = lane_offsets.get(id(conn), QPointF(0.0, 0.0))
+
+            best_off = base_off
+            best_cost, hits, hit_rects, best_handle = _score_offset(conn, out_n, in_n, base_off)
+
+            if hits > 0 or best_cost >= 200.0:
+                src = conn.geometry.source
+                snk = conn.geometry.sink
+                mid_y = (src.y() + snk.y()) * 0.5
+                candidates = [base_off]
+                if hits == 0:
+                    # Sin obstáculos: preferir desplazamiento horizontal para mantener trazos limpios
+                    for dx in (-26.0, 26.0, -52.0, 52.0, -78.0, 78.0):
+                        candidates.append(QPointF(base_off.x() + dx, base_off.y()))
+                if hit_rects:
+                    min_top = min(r.top() for r in hit_rects)
+                    max_bot = max(r.bottom() for r in hit_rects)
+                    candidates.append(QPointF(base_off.x(), (min_top - 28.0) - mid_y))
+                    candidates.append(QPointF(base_off.x(), (max_bot + 28.0) - mid_y))
+                for dy in (-60.0, 60.0, -105.0, 105.0, -155.0, 155.0, -210.0, 210.0):
+                    candidates.append(QPointF(base_off.x(), base_off.y() + dy))
+                for dx in (-48.0, 48.0):
+                    for dy in (-75.0, 75.0):
+                        candidates.append(QPointF(dx, dy))
+
+                for cand in candidates:
+                    c_cost, _, _, c_handle = _score_offset(conn, out_n, in_n, cand)
+                    if c_cost < best_cost:
+                        best_cost = c_cost
+                        best_off = cand
+                        best_handle = c_handle
+
+            conn.geometry._route_offset = best_off
+            placed_handles.append(best_handle)
+            conn.graphics_object.set_geometry_changed()
+            conn.graphics_object.update()
+
+        self.scene.update()
+        self.save_current_diagram()
+        if not silent and hasattr(self, "main_window") and self.main_window:
+            self.main_window.statusBar().showMessage(
+                tr("diagram_routes_optimized", "Connections routed cleanly.")
+            )
+
+    @Slot()
+    def auto_arrange_nodes(self):
+        """Organiza automáticamente los nodos del diagrama y optimiza todas las conexiones."""
+        if not hasattr(self, "scene") or not self.scene.nodes:
+            return
+
+        nodes_map = self.scene.nodes
+        nodes_list = [
+            n for n in (nodes_map.values() if isinstance(nodes_map, dict) else nodes_map)
+            if getattr(n.model, "name", "") != "GroupNode"
+        ]
+        if not nodes_list:
+            return
+
+        if getattr(self, "_current_diagram_type", "") == "Mind Map":
+            self._auto_arrange_mindmap(nodes_list)
+        else:
+            self._auto_arrange_layered(nodes_list)
+
+        for conn in self.scene.connections:
+            if conn.is_complete:
+                conn.graphics_object.move()
+
+        self.smart_route_connections(silent=True)
+        self.center_view()
+        self.save_current_diagram()
+        if hasattr(self, "main_window") and self.main_window:
+            self.main_window.statusBar().showMessage(
+                tr("diagram_layout_optimized", "Nodes and connections arranged cleanly.")
+            )
+
+    def _auto_arrange_layered(self, nodes_list):
+        """Ordena nodos por capas topológicas reduciendo cruces de aristas."""
+        children = {n: [] for n in nodes_list}
+        parents = {n: [] for n in nodes_list}
+        for conn in self.scene.connections:
+            if not conn.is_complete:
+                continue
+            u = conn.get_node(PortType.output)
+            v = conn.get_node(PortType.input)
+            if u in children and v in parents and u is not v and v not in children[u]:
+                children[u].append(v)
+                parents[v].append(u)
+
+        # Asignación de nivel tolerante a ciclos
+        level = {}
+        roots = [n for n in nodes_list if not parents[n]]
+        if not roots:
+            roots = sorted(nodes_list, key=lambda n: n.graphics_object.pos().x())[:1]
+
+        queue = list(roots)
+        for r in roots:
+            level[r] = 0
+        while queue:
+            u = queue.pop(0)
+            for v in children[u]:
+                if v not in level:
+                    level[v] = level[u] + 1
+                    queue.append(v)
+                elif level[v] < level[u] + 1 and len(parents[v]) > 1 and level[u] + 1 < len(nodes_list):
+                    # Evita escalar indefinidamente en ciclos
+                    if u not in parents.get(u, []):
+                        level[v] = level[u] + 1
+        for n in nodes_list:
+            level.setdefault(n, 0)
+
+        layers = {}
+        for n, lv in level.items():
+            layers.setdefault(lv, []).append(n)
+
+        ordered_levels = sorted(layers.keys())
+        for lv in ordered_levels:
+            if lv == 0:
+                layers[lv].sort(key=lambda n: n.graphics_object.pos().y())
+            else:
+                prev_rank = {}
+                for prev_lv in range(lv):
+                    for idx, pn in enumerate(layers.get(prev_lv, [])):
+                        prev_rank[pn] = idx
+
+                def _barycenter(node):
+                    ps = [prev_rank[p] for p in parents[node] if p in prev_rank]
+                    if ps:
+                        return sum(ps) / len(ps)
+                    return node.graphics_object.pos().y() * 0.01
+
+                layers[lv].sort(key=_barycenter)
+
+        gap_x = 145.0
+        gap_y = 46.0
+        cur_x = 0.0
+        for lv in ordered_levels:
+            col = layers[lv]
+            max_w = max(max(80.0, float(n.geometry.width)) for n in col)
+            total_h = sum(max(40.0, float(n.geometry.height)) for n in col) + gap_y * max(0, len(col) - 1)
+            cur_y = -total_h * 0.5
+            for n in col:
+                n.graphics_object.setPos(QPointF(cur_x, cur_y))
+                cur_y += max(40.0, float(n.geometry.height)) + gap_y
+            cur_x += max_w + gap_x
+
+    def _auto_arrange_mindmap(self, nodes_list):
+        """Distribuye un Mapa Mental balanceando ramas izquierda/derecha sin solapamientos."""
+        children_map = {n: [] for n in nodes_list}
+        has_parent = set()
+        for conn in self.scene.connections:
+            if not conn.is_complete:
+                continue
+            u = conn.get_node(PortType.output)
+            v = conn.get_node(PortType.input)
+            if u in children_map and v in children_map and u is not v:
+                children_map[u].append((conn, v))
+                has_parent.add(v)
+
+        root = next((n for n in nodes_list if getattr(n.model, "_level", 1) == 0), None)
+        if root is None:
+            root = next((n for n in nodes_list if n not in has_parent), nodes_list[0])
+
+        root_pos = root.graphics_object.pos()
+        root_w = float(root.geometry.width)
+        root_h = float(root.geometry.height)
+        gap_x = 84.0
+        gap_y = 26.0
+
+        visited = {root}
+
+        def _subtree_height(node):
+            h = max(44.0, float(node.geometry.height))
+            kids = [v for _, v in children_map.get(node, []) if v not in visited]
+            if not kids:
+                return h
+            for k in kids:
+                visited.add(k)
+            total_k = sum(_subtree_height(k) for k in kids) + gap_y * (len(kids) - 1)
+            return max(h, total_k)
+
+        # Separar ramas directas por lado (si todas están a la derecha y hay >=2, repartir mitad y mitad)
+        root_edges = [pair for pair in children_map.get(root, []) if pair[1] is not root]
+        right_kids = []
+        left_kids = []
+        for conn, child in root_edges:
+            if conn.get_port_index(PortType.output) == 1:
+                left_kids.append(child)
+            else:
+                right_kids.append(child)
+
+        if not left_kids and len(right_kids) >= 2:
+            half = (len(right_kids) + 1) // 2
+            left_kids = right_kids[half:]
+            right_kids = right_kids[:half]
+
+        def _get_ports(n, p_type):
+            attr = "output_ports" if p_type == PortType.output else "input_ports"
+            val = getattr(n.state, attr, None)
+            if val is None:
+                return []
+            return list(val()) if callable(val) else list(val)
+
+        def _ensure_side_ports(parent_n, child_n, side_idx):
+            # Reconectar al puerto izquierdo (1) o derecho (0) si cambia de lado
+            for c in list(self.scene.connections):
+                if c.is_complete and c.get_node(PortType.output) is parent_n and c.get_node(PortType.input) is child_n:
+                    if c.get_port_index(PortType.output) != side_idx or c.get_port_index(PortType.input) != side_idx:
+                        self.scene.delete_connection(c)
+                        outs = _get_ports(parent_n, PortType.output)
+                        ins = _get_ports(child_n, PortType.input)
+                        if side_idx < len(outs) and side_idx < len(ins):
+                            self.scene.create_connection(outs[side_idx], ins[side_idx])
+
+        def _layout_branch(parent_n, kids, dir_sign, parent_center_y, anchor_x, placed):
+            if not kids:
+                return
+            heights = []
+            for k in kids:
+                visited.clear()
+                visited.update(placed)
+                visited.add(k)
+                heights.append(_subtree_height(k))
+            total_h = sum(heights) + gap_y * max(0, len(kids) - 1)
+            cur_y = parent_center_y - total_h * 0.5
+            side_idx = 0 if dir_sign > 0 else 1
+
+            for k, sub_h in zip(kids, heights):
+                placed.add(k)
+                kw = float(k.geometry.width)
+                kh = float(k.geometry.height)
+                kx = (anchor_x + gap_x) if dir_sign > 0 else (anchor_x - gap_x - kw)
+                ky = cur_y + (sub_h - kh) * 0.5
+                k.graphics_object.setPos(QPointF(kx, ky))
+                _ensure_side_ports(parent_n, k, side_idx)
+
+                sub_kids = [v for _, v in children_map.get(k, []) if v not in placed]
+                next_anchor = (kx + kw) if dir_sign > 0 else kx
+                _layout_branch(k, sub_kids, dir_sign, ky + kh * 0.5, next_anchor, placed)
+                cur_y += sub_h + gap_y
+
+        placed_nodes = {root}
+        root_mid_y = root_pos.y() + root_h * 0.5
+        _layout_branch(root, right_kids, 1.0, root_mid_y, root_pos.x() + root_w, placed_nodes)
+        _layout_branch(root, left_kids, -1.0, root_mid_y, root_pos.x(), placed_nodes)
 
     def center_view(self):
         if hasattr(self, "scene") and self.scene.nodes:
@@ -1650,14 +2414,18 @@ class ProjectDiagramTab(QWidget):
         # Get the area occupied by all nodes
         items_rect = self.scene.itemsBoundingRect()
         if items_rect.isEmpty():
-            QMessageBox.information(self, "Export", "Diagram is empty.")
+            QMessageBox.information(
+                self,
+                tr("export_image", "Export Image"),
+                tr("diagram_export_empty", "Diagram is empty."),
+            )
             return
             
         # Add some padding (20px)
         items_rect.adjust(-20, -20, 20, 20)
         
         file_path, _ = QFileDialog.getSaveFileName(
-            self, "Export Diagram as Image", "", 
+            self, tr("diagram_export_title", "Export Diagram as Image"), "", 
             "PNG Files (*.png);;All Files (*)"
         )
         
@@ -1679,9 +2447,17 @@ class ProjectDiagramTab(QWidget):
         painter.end()
         
         if image.save(file_path):
-            QMessageBox.information(self, "Export", f"Diagram exported successfully to:\n{file_path}")
+            QMessageBox.information(
+                self,
+                tr("export_image", "Export Image"),
+                tr("diagram_export_success", "Diagram exported successfully to:\n{path}").format(path=file_path),
+            )
         else:
-            QMessageBox.critical(self, "Error", "Could not save the image. Check permissions.")
+            QMessageBox.critical(
+                self,
+                tr("error", "Error"),
+                tr("diagram_export_error", "Could not save the image. Check permissions."),
+            )
 
     @Slot()
     def perform_delete(self):
@@ -1696,7 +2472,11 @@ class ProjectDiagramTab(QWidget):
                         os.remove(path)
                         deleted_names.append(os.path.basename(path))
             except Exception as e:
-                QMessageBox.critical(self, "Error", f"Could not delete: {str(e)}")
+                QMessageBox.critical(
+                    self,
+                    tr("error", "Error"),
+                    tr("diagram_delete_error", "Could not delete diagram: {error}").format(error=e),
+                )
                 return
 
             if self.current_diagram_file in paths_to_delete:
@@ -1860,9 +2640,28 @@ class ProjectDiagramTab(QWidget):
         self.save_current_diagram()
 
     def rename_generic_node(self, model, node):
-        text, ok = QInputDialog.getText(self, "Rename Node", "New text:", QLineEdit.Normal, model._name)
+        text, ok = QInputDialog.getText(
+            self,
+            tr("rename_node", "Rename Node"),
+            tr("new_text_prompt", "New text:"),
+            QLineEdit.Normal,
+            model._name,
+        )
         if ok and text:
             model._name = text
+            node.graphics_object.update()
+            self.save_current_diagram()
+
+    def rename_group(self, model, node):
+        text, ok = QInputDialog.getText(
+            self,
+            tr("rename_group", "Rename Group"),
+            tr("group_name_prompt", "Group title:"),
+            QLineEdit.Normal,
+            getattr(model, "_name", ""),
+        )
+        if ok and text.strip():
+            model._name = text.strip()
             node.graphics_object.update()
             self.save_current_diagram()
 
@@ -1886,69 +2685,72 @@ class ProjectDiagramTab(QWidget):
                 act.triggered.connect(lambda chk=False, c=color_hex: self.set_mindmap_color(model, node, c))
 
             menu.addSeparator()
-            delete_action = menu.addAction("Delete Node")
+            delete_action = menu.addAction(tr("delete_node", "Delete Node"))
             delete_action.triggered.connect(lambda: self.scene.remove_node(node))
             menu.exec(screen_pos)
             return
 
         if model.name in ["DiamondNode", "CircleNode"]:
-            rename_act = menu.addAction("Edit Text")
+            rename_act = menu.addAction(tr("mindmap_edit_text", "Edit Text"))
             rename_act.triggered.connect(lambda: self.rename_generic_node(model, node))
             menu.addSeparator()
-            delete_action = menu.addAction("Delete Node")
+            delete_action = menu.addAction(tr("delete_node", "Delete Node"))
             delete_action.triggered.connect(lambda: self.scene.remove_node(node))
             menu.exec(screen_pos)
             return
 
         if model.name == "GroupNode":
-            border_menu = menu.addMenu("Border Style")
-            solid_act = border_menu.addAction("Solid")
+            border_menu = menu.addMenu(tr("border_style", "Border Style"))
+            solid_act = border_menu.addAction(tr("border_solid", "Solid"))
             solid_act.setCheckable(True)
             solid_act.setChecked(model._border_style == 'solid')
             solid_act.triggered.connect(lambda: self.set_group_border(model, 'solid', node))
             
-            dashed_act = border_menu.addAction("Dashed")
+            dashed_act = border_menu.addAction(tr("border_dashed", "Dashed"))
             dashed_act.setCheckable(True)
             dashed_act.setChecked(model._border_style == 'dashed')
             dashed_act.triggered.connect(lambda: self.set_group_border(model, 'dashed', node))
             
-            rename_act = menu.addAction("Rename Group")
+            rename_act = menu.addAction(tr("rename_group", "Rename Group"))
             rename_act.triggered.connect(lambda: self.rename_group(model, node))
             
             menu.addSeparator()
-            delete_action = menu.addAction("Delete Group")
+            delete_action = menu.addAction(tr("delete_group", "Delete Group"))
             delete_action.triggered.connect(lambda: self.scene.remove_node(node))
             menu.exec(screen_pos)
             return
         
         # Ports Customization
-        for pt_name, pt in [("Input", PortType.input), ("Output", PortType.output)]:
-            pt_menu = menu.addMenu(f"{pt_name} Ports")
+        for pt_key, pt_default, pt in [
+            ("ports_input", "Input Ports", PortType.input),
+            ("ports_output", "Output Ports", PortType.output),
+        ]:
+            pt_menu = menu.addMenu(tr(pt_key, pt_default))
             num = model.num_ports[pt]
             for i in range(num):
-                port_menu = pt_menu.addMenu(f"Port {i}")
+                port_menu = pt_menu.addMenu(tr("port_label", "Port {index}").format(index=i))
                 
                 # Shape action group
-                shape_menu = port_menu.addMenu("Shape")
+                shape_menu = port_menu.addMenu(tr("port_shape", "Shape"))
                 for s in ['circle', 'arrow', 'many']:
                     checked = model._port_config[pt].get(i, {}).get('shape', 'circle') == s
-                    act = shape_menu.addAction(s.capitalize())
+                    act = shape_menu.addAction(tr(f"shape_{s}", s.capitalize()))
                     act.setCheckable(True)
                     act.setChecked(checked)
                     act.triggered.connect(lambda chk=False, p=pt, idx=i, val=s: self.set_port_config(model, p, idx, 'shape', val))
                 
                 # Line style (only for output)
                 if pt == PortType.output:
-                    line_menu = port_menu.addMenu("Line Style")
+                    line_menu = port_menu.addMenu(tr("port_line_style", "Line Style"))
                     for ls in ['solid', 'dashed', 'dotted']:
                         checked = model._port_config[pt].get(i, {}).get('line_style', 'solid') == ls
-                        act = line_menu.addAction(ls.capitalize())
+                        act = line_menu.addAction(tr(f"line_{ls}", ls.capitalize()))
                         act.setCheckable(True)
                         act.setChecked(checked)
                         act.triggered.connect(lambda chk=False, p=pt, idx=i, val=ls: self.set_port_config(model, p, idx, 'line_style', val))
 
         menu.addSeparator()
-        delete_action = menu.addAction("Delete Node")
+        delete_action = menu.addAction(tr("delete_node", "Delete Node"))
         delete_action.triggered.connect(lambda: self.scene.delete_node(node))
         
         menu.exec(screen_pos)
@@ -1996,13 +2798,21 @@ class ProjectDiagramTab(QWidget):
             return
 
         if os.path.exists(new_path):
-            QMessageBox.warning(self, "Warning", f"Diagram '{new_name}' already exists.")
+            QMessageBox.warning(
+                self,
+                tr("warning", "Warning"),
+                tr("diagram_already_exists", "Diagram '{name}' already exists.").format(name=new_name),
+            )
             return
 
         try:
             os.rename(old_path, new_path)
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not rename diagram: {e}")
+            QMessageBox.critical(
+                self,
+                tr("error", "Error"),
+                tr("diagram_rename_error", "Could not rename diagram: {error}").format(error=e),
+            )
             return
 
         item.setData(Qt.UserRole, new_path)

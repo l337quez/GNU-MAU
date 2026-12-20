@@ -22,7 +22,7 @@ from utils import VisibleCheckBox, get_fa_icon
 from i18n import tr
 
 
-CARD_ACCENT_COLORS = ["", "#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"]
+CARD_ACCENT_COLORS = ["", "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#ec4899", "#8b5cf6"]
 
 
 def _get_effective_window_color(widget) -> QColor:
@@ -1217,6 +1217,30 @@ class NotesCardGridWidget(QWidget):
         self._confirm_title_text = ""
         self._confirm_count = 0
         self.confirmation_widget.setVisible(False)
+
+    def focus_card_by_id(self, note_id: str, open_editor: bool = True) -> bool:
+        target_id = str(note_id or "")
+        if not target_id:
+            return False
+        card = next((w for w in self._filtered_widgets if w.note_id == target_id), None)
+        if card is None and self._current_query:
+            self.filter_cards("")
+            card = next((w for w in self._filtered_widgets if w.note_id == target_id), None)
+        if card is None:
+            return False
+        self.scroll_area.ensureWidgetVisible(card)
+        if open_editor:
+            self.open_edit_card_dialog(target_id)
+        return True
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Delete:
+            checked_cards = [w for w in self._filtered_widgets if w.is_checked()]
+            if checked_cards:
+                self.on_delete_selected_clicked()
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def retranslate_ui(self):
         self.select_all_checkbox.setText(tr("select_all"))

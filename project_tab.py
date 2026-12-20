@@ -2,13 +2,13 @@ import sys
 import os
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QLineEdit, QTextEdit, QPushButton,
                                QListWidgetItem, QHBoxLayout, QFileDialog, QTableWidget, QTableWidgetItem,
-                               QHeaderView, QCompleter, QApplication, QCheckBox, QComboBox,
+                               QHeaderView, QCompleter, QApplication, QComboBox,
                                QAbstractItemView)
 from PySide6.QtCore import Slot, Qt, QStringListModel, QSize, QEvent, QTimer
 import json
 from PySide6.QtGui import QIcon, QClipboard, QPixmap, QMovie, QPainter
 from bson.objectid import ObjectId
-from utils import (SECRET_MASK, get_fa_icon, get_resource_path, make_relative_path,
+from utils import (SECRET_MASK, VisibleCheckBox, get_fa_icon, get_resource_path, make_relative_path,
                    open_system_terminal, open_browser, is_widget_dark,
                    create_table_action_button, create_table_actions_container,
                    style_table_action_button, refresh_table_action_buttons)
@@ -54,6 +54,34 @@ class ProjectTab(QWidget):
         self.main_window = main_window
         layout = QVBoxLayout()
 
+        # ── Inline delete confirmation bar ───────────────────────────────────
+        self.confirmation_widget = QWidget()
+        self.confirmation_widget.setVisible(False)
+        confirm_layout = QHBoxLayout(self.confirmation_widget)
+        confirm_layout.setContentsMargins(0, 4, 0, 4)
+        confirm_layout.setSpacing(8)
+
+        self.confirm_label = QLabel()
+        self.confirm_label.setStyleSheet("color: #e74c3c; font-weight: bold;")
+        self.confirm_label.setWordWrap(True)
+        confirm_layout.addWidget(self.confirm_label)
+
+        self.confirm_yes_btn = QPushButton(tr("btn_yes_delete"))
+        self.confirm_yes_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_yes_btn.setStyleSheet(
+            "background-color: #e74c3c; color: white; padding: 5px 12px; border: none; border-radius: 4px; font-weight: bold;"
+        )
+        self.confirm_yes_btn.clicked.connect(self.confirm_delete_project)
+        confirm_layout.addWidget(self.confirm_yes_btn)
+
+        self.confirm_no_btn = QPushButton(tr("btn_cancel"))
+        self.confirm_no_btn.setCursor(Qt.PointingHandCursor)
+        self.confirm_no_btn.setStyleSheet("padding: 5px 12px;")
+        self.confirm_no_btn.clicked.connect(self.cancel_delete_project)
+        confirm_layout.addWidget(self.confirm_no_btn)
+        confirm_layout.addStretch()
+        layout.addWidget(self.confirmation_widget)
+
         # ── Header: preview clicable del icono + nombre ─────────────────────
         self.change_icon_button = QPushButton()
         self.change_icon_button.setFixedSize(SQUARE_SIZE, SQUARE_SIZE)
@@ -95,6 +123,28 @@ class ProjectTab(QWidget):
         name_layout.addWidget(self.name_label)
         name_layout.addWidget(self.name_input)
         header_layout.addLayout(name_layout, 1)
+
+        self.delete_project_btn = QPushButton(tr("delete_project"))
+        self.delete_project_btn.setIcon(get_fa_icon("trash", color="#e74c3c", size=13))
+        self.delete_project_btn.setIconSize(QSize(13, 13))
+        self.delete_project_btn.setCursor(Qt.PointingHandCursor)
+        self.delete_project_btn.setToolTip(tr("delete_project_tooltip"))
+        self.delete_project_btn.setStyleSheet("""
+            QPushButton {
+                padding: 5px 10px;
+                border-radius: 4px;
+                border: 1px solid #e74c3c;
+                color: #e74c3c;
+                background: transparent;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: rgba(231, 76, 60, 0.14);
+            }
+        """)
+        self.delete_project_btn.clicked.connect(self.prompt_delete_project)
+        self.delete_project_btn.setVisible(False)
+        header_layout.addWidget(self.delete_project_btn, 0, Qt.AlignBottom)
 
         layout.addLayout(header_layout)
 
@@ -141,7 +191,7 @@ class ProjectTab(QWidget):
         self._cat_completer.setFilterMode(Qt.MatchContains)
         self.category_selector.setCompleter(self._cat_completer)
 
-        self.secret_checkbox = QCheckBox(tr("secret_field"))
+        self.secret_checkbox = VisibleCheckBox(tr("secret_field"))
         self.secret_checkbox.setIcon(get_fa_icon("lock", color="#9cdcfe", size=14))
         self.secret_checkbox.setIconSize(QSize(14, 14))
         self.secret_checkbox.setToolTip(tr("secret_field_tooltip"))
@@ -294,6 +344,8 @@ class ProjectTab(QWidget):
             }
             result = projects_collection.insert_one(project_doc)
             self.main_window.current_project_id = str(result.inserted_id)
+            self.main_window.current_project_name = project_name
+            self.main_window.current_project_description = project_description
 
             new_item = QListWidgetItem(f"{project_name}: {project_description[:8]}...")
             new_item.setIcon(QIcon(default_path))
@@ -303,6 +355,7 @@ class ProjectTab(QWidget):
             self.main_window.current_project_item = new_item
 
             self.change_icon_button.setEnabled(True)
+            self.set_delete_visible(True)
 
         else:
             p_id = self.main_window.current_project_id
@@ -327,6 +380,26 @@ class ProjectTab(QWidget):
             self.main_window.project_info_tab.update_project_info(
                 project_name, project_description, self.main_window.current_project_info
             )
+        if hasattr(self.main_window, 'project_todo_tab'):
+            if self.main_window.project_todo_tab.project_id != self.main_window.current_project_id:
+                self.main_window.project_todo_tab.update_project_id(self.main_window.current_project_id)
+            self.main_window.project_todo_tab.update_project_name(project_name)
+        if hasattr(self.main_window, 'project_note_tab'):
+            if self.main_window.project_note_tab.project_id != self.main_window.current_project_id:
+                self.main_window.project_note_tab.set_project_id(self.main_window.current_project_id)
+            self.main_window.project_note_tab.update_project_name(project_name)
+        if hasattr(self.main_window, 'project_vault_tab'):
+            if self.main_window.project_vault_tab.project_id != self.main_window.current_project_id:
+                self.main_window.project_vault_tab.set_project_id(self.main_window.current_project_id)
+            self.main_window.project_vault_tab.update_project_name(project_name)
+        if hasattr(self.main_window, 'project_diagram_tab'):
+            if self.main_window.project_diagram_tab.project_id != self.main_window.current_project_id:
+                self.main_window.project_diagram_tab.set_project_id(self.main_window.current_project_id)
+            self.main_window.project_diagram_tab.update_project_name(project_name)
+        if hasattr(self.main_window, 'project_reminder_tab'):
+            if self.main_window.project_reminder_tab.project_id != self.main_window.current_project_id:
+                self.main_window.project_reminder_tab.set_project_id(self.main_window.current_project_id)
+            self.main_window.project_reminder_tab.update_project_name(project_name)
 
     @Slot()
     def change_icon(self):
@@ -419,11 +492,13 @@ class ProjectTab(QWidget):
     # ─────────────────────────────────────────────────────────────────────────
 
     def update_project_form(self, name, description):
+        self.cancel_delete_project()
         self.name_input.setText(name)
         self.description_input.setText(description)
         self.name_input.setReadOnly(False)
         self.description_input.setReadOnly(False)
         self.change_icon_button.setEnabled(True)
+        self.set_delete_visible(True)
 
         # Previsualización del icono/GIF del proyecto seleccionado
         icon_path = "assets/project_images/default_icon.png"
@@ -543,9 +618,42 @@ class ProjectTab(QWidget):
                 tr("copied_key_success").format(key=key), 2500
             )
 
+    def set_delete_visible(self, visible: bool):
+        if hasattr(self, "delete_project_btn"):
+            self.delete_project_btn.setVisible(bool(visible))
+
+    @Slot()
+    def prompt_delete_project(self):
+        pid = getattr(self.main_window, "current_project_id", None)
+        if not pid or getattr(self.main_window, "current_project_item", None) is None:
+            return
+        pname = getattr(self.main_window, "current_project_name", "") or self.name_input.text().strip()
+        self.confirm_label.setText(tr("confirm_delete_project").format(name=pname))
+        self.confirmation_widget.setVisible(True)
+
+    @Slot()
+    def confirm_delete_project(self):
+        pid = getattr(self.main_window, "current_project_id", None)
+        pname = getattr(self.main_window, "current_project_name", "") or self.name_input.text().strip()
+        self.cancel_delete_project()
+        if pid and hasattr(self.main_window, "delete_project_and_refresh"):
+            self.main_window.delete_project_and_refresh(pid, pname)
+
+    @Slot()
+    def cancel_delete_project(self):
+        if hasattr(self, "confirmation_widget"):
+            self.confirmation_widget.setVisible(False)
+
     def retranslate_ui(self):
         self.name_label.setText(tr("project_name"))
         self.description_label.setText(tr("project_description"))
+        self.delete_project_btn.setText(tr("delete_project"))
+        self.delete_project_btn.setToolTip(tr("delete_project_tooltip"))
+        self.confirm_yes_btn.setText(tr("btn_yes_delete"))
+        self.confirm_no_btn.setText(tr("btn_cancel"))
+        if self.confirmation_widget.isVisible():
+            pname = getattr(self.main_window, "current_project_name", "") or self.name_input.text().strip()
+            self.confirm_label.setText(tr("confirm_delete_project").format(name=pname))
         self.register_kv_label.setText(tr("register_key_value"))
         self.info_name_input.setPlaceholderText(tr("key_placeholder"))
         self.info_value_input.setPlaceholderText(tr("value_placeholder"))

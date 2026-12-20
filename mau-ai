@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GNU Mau AI integration CLI helper (Projects, TODOs, Notes & Mind Maps)."""
+"""GNU Mau AI integration CLI helper (Projects, TODOs, Notes, Reminders & Mind Maps)."""
 import argparse
 import json
 import os
@@ -12,29 +12,38 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 HARNESS_DIR = os.path.join(REPO_DIR, "agent-harness")
 CONTAINER_DATA_DIR = "/mnt/ronal_disk/contenedores/gnu_mau_data"
 CONTAINER_CONFIG_DIR = "/mnt/ronal_disk/contenedores/gnu_mau_config"
+DEFAULT_DESKTOP_DATA_DIR = os.path.join(
+    os.path.expanduser("~"), "GNU Mau 0.2.12 beta RONAL WORK", "_internal"
+)
 
 
 def resolve_data_dir():
     env_dir = os.environ.get("GNU_MAU_DATA_DIR")
     if env_dir:
-        return os.path.abspath(env_dir)
+        return os.path.abspath(os.path.expanduser(env_dir))
+    for cand in (
+        os.path.join(REPO_DIR, "_internal"),
+        REPO_DIR,
+        DEFAULT_DESKTOP_DATA_DIR,
+        CONTAINER_DATA_DIR,
+    ):
+        if os.path.isdir(os.path.join(cand, "mongita_data")):
+            return cand
     if os.path.isdir(CONTAINER_DATA_DIR):
         return CONTAINER_DATA_DIR
-    if os.path.isdir(os.path.join(REPO_DIR, "mongita_data")):
-        return REPO_DIR
     return os.getcwd()
 
 
 def resolve_config_file():
     env_cfg = os.environ.get("GNU_MAU_CONFIG_DIR")
     if env_cfg:
-        return os.path.join(os.path.abspath(env_cfg), "config.json")
-    host_cfg = os.path.join(CONTAINER_CONFIG_DIR, "config.json")
-    if os.path.exists(host_cfg):
-        return host_cfg
+        return os.path.join(os.path.abspath(os.path.expanduser(env_cfg)), "config.json")
     home_cfg = os.path.join(os.path.expanduser("~"), ".myapp", "config.json")
     if os.path.exists(home_cfg):
         return home_cfg
+    host_cfg = os.path.join(CONTAINER_CONFIG_DIR, "config.json")
+    if os.path.exists(host_cfg):
+        return host_cfg
     return os.path.join(REPO_DIR, "config.json")
 
 
@@ -82,34 +91,91 @@ def _reexec_in_podman(raw_args):
     raise SystemExit(subprocess.call(cmd))
 
 
-def _ensure_harness(raw_args):
+def _ensure_harness(raw_args=None):
     try:
         import mongita  # noqa: F401
     except ImportError:
-        if os.environ.get("MAU_AI_IN_CONTAINER") != "1" and shutil.which("podman"):
+        if raw_args is not None and os.environ.get("MAU_AI_IN_CONTAINER") != "1" and shutil.which("podman"):
             _reexec_in_podman(raw_args)
         raise
 
     data_dir = resolve_data_dir()
-    os.environ.setdefault("GNUMAU_DB_PATH", os.path.join(data_dir, "mongita_data"))
-    os.environ.setdefault("GNUMAU_STORAGE_PATH", os.path.join(data_dir, "storage"))
+    os.environ["GNUMAU_DB_PATH"] = os.path.join(data_dir, "mongita_data")
+    os.environ["GNUMAU_STORAGE_PATH"] = os.path.join(data_dir, "storage")
     for p in (REPO_DIR, HARNESS_DIR):
         if p not in sys.path:
             sys.path.insert(0, p)
 
 
-def _resolve_project_id(identifier):
+def list_projects_summary():
     from cli_anything.gnu_mau.core import list_projects
 
-    projects = list_projects()
+    return [
+        {
+            "id": str(p["_id"]),
+            "name": p.get("name", ""),
+            "description": p.get("description", ""),
+        }
+        for p in list_projects()
+    ]
+
+
+def resolve_project_strict(identifier):
+    """
+    Resuelve un proyecto por ID o nombre exacto (sin adivinar ni usar defaults).
+    Devuelve (project_dict, None) si es válido o (None, error_payload) indicando al
+    agente que debe preguntar al usuario.
+    """
+    projects = list_projects_summary()
+    raw = (identifier or "").strip()
+    if not raw:
+        return None, {
+            "status": "needs_project",
+            "action_required": "ask_user",
+            "message": (
+                "No se especificó el proyecto. Pregunta al usuario en qué proyecto "
+                "desea realizar esta acción eligiendo de la lista."
+            ),
+            "projects": projects,
+        }
+
     for p in projects:
-        if str(p.get("_id")) == str(identifier):
-            return p["_id"], p.get("name", "")
-    target = str(identifier).strip().lower()
-    for p in projects:
-        if (p.get("name") or "").strip().lower() == target:
-            return p["_id"], p.get("name", "")
-    raise ValueError(f"Proyecto no encontrado: {identifier}")
+        if p["id"] == raw:
+            return p, None
+
+    lowered = raw.lower()
+    exact_matches = [p for p in projects if p["name"].strip().lower() == lowered]
+    if len(exact_matches) == 1:
+        return exact_matches[0], None
+    if len(exact_matches) > 1:
+        return None, {
+            "status": "ambiguous_project",
+            "action_required": "ask_user",
+            "message": f"Hay varios proyectos llamados '{raw}'. Pregunta cuál elegir.",
+            "matches": exact_matches,
+        }
+
+    partial_matches = [p for p in projects if lowered in p["name"].strip().lower()]
+    if len(partial_matches) > 1:
+        return None, {
+            "status": "ambiguous_project",
+            "action_required": "ask_user",
+            "message": (
+                f"El nombre '{raw}' coincide con varios proyectos. "
+                "Pregunta al usuario exactamente cuál desea."
+            ),
+            "matches": partial_matches,
+        }
+
+    return None, {
+        "status": "project_not_found",
+        "action_required": "ask_user",
+        "message": (
+            f"Proyecto '{raw}' no encontrado. Pregunta al usuario en qué proyecto "
+            "de la lista desea continuar (o si desea crear uno nuevo)."
+        ),
+        "projects": projects,
+    }
 
 
 def _require_ai_enabled():
@@ -131,28 +197,58 @@ def main():
     sub.add_parser("list-projects", help="Listar proyectos disponibles.")
 
     p_add_todo = sub.add_parser("add-todo", help="Crear una lista de TODOs.")
-    p_add_todo.add_argument("-p", "--project", required=True)
+    p_add_todo.add_argument("-p", "--project", default=None)
     p_add_todo.add_argument("-t", "--title", required=True)
     p_add_todo.add_argument("--tasks", nargs="+", required=True)
 
     p_list_todos = sub.add_parser("list-todos", help="Listar TODOs de un proyecto.")
-    p_list_todos.add_argument("-p", "--project", required=True)
+    p_list_todos.add_argument("-p", "--project", default=None)
 
-    p_add_note = sub.add_parser("add-note", help="Crear o actualizar una nota .md/.txt.")
-    p_add_note.add_argument("-p", "--project", required=True)
-    p_add_note.add_argument("-n", "--name", required=True)
+    p_add_note = sub.add_parser("add-note", help="Crear una nota rápida (tarjeta Mongita).")
+    p_add_note.add_argument("-p", "--project", default=None)
+    p_add_note.add_argument("-t", "--title", "-n", "--name", dest="title", required=True)
     p_add_note.add_argument("-c", "--content", required=True)
-    p_add_note.add_argument("--type", dest="note_type", choices=["md", "txt"], default="md")
+    p_add_note.add_argument("--pinned", action="store_true")
+    p_add_note.add_argument("--color", default="")
 
-    p_list_notes = sub.add_parser("list-notes", help="Listar notas (.md/.txt y Mongita).")
-    p_list_notes.add_argument("-p", "--project", required=True)
+    p_list_notes = sub.add_parser("list-notes", help="Listar notas rápidas (tarjetas Mongita).")
+    p_list_notes.add_argument("-p", "--project", default=None)
 
-    p_get_note = sub.add_parser("get-note", help="Leer el contenido de una nota.")
-    p_get_note.add_argument("-p", "--project", required=True)
-    p_get_note.add_argument("-n", "--name", required=True)
+    p_get_note = sub.add_parser("get-note", help="Leer el contenido de una nota rápida.")
+    p_get_note.add_argument("-p", "--project", default=None)
+    p_get_note.add_argument("-n", "--name", "-t", "--title", dest="name", required=True)
+
+    p_list_vault = sub.add_parser("list-vault", help="Listar documentos Markdown (.md) del Baúl.")
+    p_list_vault.add_argument("-p", "--project", default=None)
+
+    p_get_vault = sub.add_parser("get-vault", help="Leer un documento Markdown (.md) del Baúl.")
+    p_get_vault.add_argument("-p", "--project", default=None)
+    p_get_vault.add_argument("-n", "--name", required=True)
+
+    p_add_vault = sub.add_parser("add-vault", help="Crear o actualizar un documento Markdown (.md) del Baúl.")
+    p_add_vault.add_argument("-p", "--project", default=None)
+    p_add_vault.add_argument("-n", "--name", required=True)
+    p_add_vault.add_argument("-c", "--content", required=True)
+    p_add_vault.add_argument("--no-overwrite", action="store_true")
+
+    p_list_rem = sub.add_parser("list-reminders", help="Listar recordatorios de un proyecto.")
+    p_list_rem.add_argument("-p", "--project", default=None)
+    p_list_rem.add_argument("--pending-only", action="store_true")
+
+    p_add_rem = sub.add_parser("add-reminder", help="Crear un recordatorio.")
+    p_add_rem.add_argument("-p", "--project", default=None)
+    p_add_rem.add_argument("-t", "--title", required=True)
+    p_add_rem.add_argument("--due", required=True, help="YYYY-MM-DD HH:MM o ISO-8601")
+    p_add_rem.add_argument("--notes", default="")
+    p_add_rem.add_argument("--recurrence", choices=["none", "daily", "weekly", "monthly"], default="none")
+
+    p_comp_rem = sub.add_parser("complete-reminder", help="Completar o reabrir un recordatorio.")
+    p_comp_rem.add_argument("-p", "--project", default=None)
+    p_comp_rem.add_argument("--id", dest="reminder_id", required=True)
+    p_comp_rem.add_argument("--reopen", action="store_true")
 
     p_mindmap = sub.add_parser("create-mindmap", help="Crear mapa mental desde árbol JSON.")
-    p_mindmap.add_argument("-p", "--project", required=True)
+    p_mindmap.add_argument("-p", "--project", default=None)
     p_mindmap.add_argument("-n", "--name", required=True)
     p_mindmap.add_argument("--tree-json", default=None)
     p_mindmap.add_argument("--tree-file", default=None)
@@ -163,19 +259,26 @@ def main():
 
     if args.command == "status":
         enabled, cfg_path = is_ai_enabled()
-        print(json.dumps({"enabled": enabled, "config_path": cfg_path}, ensure_ascii=False, indent=2))
+        print(json.dumps({
+            "enabled": enabled,
+            "config_path": cfg_path,
+            "data_dir": resolve_data_dir(),
+        }, ensure_ascii=False, indent=2))
         return
 
     _ensure_harness(sys.argv[1:])
 
     if args.command == "list-projects":
-        from cli_anything.gnu_mau.core import list_projects
-        data = [{"_id": p["_id"], "name": p.get("name", ""), "description": p.get("description", "")}
-                for p in list_projects()]
-        print(json.dumps(data, ensure_ascii=False, indent=2))
+        print(json.dumps(list_projects_summary(), ensure_ascii=False, indent=2))
         return
 
-    pid, proj_name = _resolve_project_id(args.project)
+    proj, err = resolve_project_strict(getattr(args, "project", None))
+    if err is not None:
+        print(json.dumps(err, ensure_ascii=False, indent=2))
+        raise SystemExit(2)
+
+    pid = proj["id"]
+    proj_name = proj["name"]
 
     if args.command == "list-todos":
         from cli_anything.gnu_mau.core.todo import list_todos
@@ -189,15 +292,16 @@ def main():
         print(json.dumps(res, ensure_ascii=False, indent=2))
     elif args.command == "add-note":
         _require_ai_enabled()
-        from cli_anything.gnu_mau.core.notes import create_note, update_note
+        from cli_anything.gnu_mau.core.notes import create_quick_note
         content = args.content.replace("\\n", "\n")
-        try:
-            create_note(pid, args.name, note_type=args.note_type)
-            fname = args.name if args.name.endswith(f".{args.note_type}") else f"{args.name}.{args.note_type}"
-            res = update_note(pid, fname, content)
-        except FileExistsError:
-            fname = args.name if args.name.endswith(f".{args.note_type}") else f"{args.name}.{args.note_type}"
-            res = update_note(pid, fname, content)
+        res = create_quick_note(
+            pid,
+            title=args.title,
+            content=content,
+            pinned=bool(args.pinned),
+            color=args.color,
+        )
+        res["project_name"] = proj_name
         print(json.dumps(res, ensure_ascii=False, indent=2))
     elif args.command == "list-notes":
         from cli_anything.gnu_mau.core.notes import list_notes
@@ -205,6 +309,34 @@ def main():
     elif args.command == "get-note":
         from cli_anything.gnu_mau.core.notes import get_note
         print(json.dumps(get_note(pid, args.name), ensure_ascii=False, indent=2))
+    elif args.command == "list-vault":
+        from cli_anything.gnu_mau.core.vault import list_vault_docs
+        print(json.dumps(list_vault_docs(pid), ensure_ascii=False, indent=2))
+    elif args.command == "get-vault":
+        from cli_anything.gnu_mau.core.vault import get_vault_doc
+        print(json.dumps(get_vault_doc(pid, args.name), ensure_ascii=False, indent=2))
+    elif args.command == "add-vault":
+        _require_ai_enabled()
+        from cli_anything.gnu_mau.core.vault import save_vault_doc
+        content = args.content.replace("\\n", "\n")
+        res = save_vault_doc(pid, args.name, content, overwrite=not args.no_overwrite)
+        res["project_name"] = proj_name
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.command == "list-reminders":
+        from cli_anything.gnu_mau.core.reminders import list_reminders
+        print(json.dumps(list_reminders(pid, include_completed=not args.pending_only), ensure_ascii=False, indent=2))
+    elif args.command == "add-reminder":
+        _require_ai_enabled()
+        from cli_anything.gnu_mau.core.reminders import create_reminder
+        res = create_reminder(pid, args.title, args.due, notes=args.notes, recurrence=args.recurrence)
+        res["project_name"] = proj_name
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif args.command == "complete-reminder":
+        _require_ai_enabled()
+        from cli_anything.gnu_mau.core.reminders import complete_reminder
+        res = complete_reminder(args.reminder_id, completed=not args.reopen)
+        res["project_name"] = proj_name
+        print(json.dumps(res, ensure_ascii=False, indent=2))
     elif args.command == "create-mindmap":
         _require_ai_enabled()
         from cli_anything.gnu_mau.core.diagrams import create_mindmap
