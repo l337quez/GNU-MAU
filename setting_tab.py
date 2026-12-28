@@ -1,7 +1,7 @@
 # pyside imports
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton, QHBoxLayout,
                                QGridLayout, QFileDialog, QTextEdit, QGroupBox, QCheckBox, QComboBox,
-                               QApplication)
+                               QApplication, QDialog, QRadioButton, QButtonGroup, QDialogButtonBox)
 from PySide6.QtCore import Slot, QTimer, Qt, QProcess, QSize
 from pacmanprogress import Pacman
 from PySide6.QtWidgets import QMessageBox
@@ -9,8 +9,10 @@ from PySide6.QtCore import QThread, Signal
 from reusable_progress import CustomProgressBar
 # Other imports
 import os, json, sys, shutil, subprocess
+from datetime import datetime
 import urllib.request
 import zipfile, tarfile, tempfile
+from data_transfer import export_data_zip, import_data_zip
 from utils import (OPTIONAL_TAB_KEYS, VisibleCheckBox, get_app_dir, get_config_path,
                    get_fa_icon, get_mongita_dir, get_resource_path, get_storage_dir,
                    is_macos, is_windows, load_config as load_app_config, normalize_theme,
@@ -346,9 +348,19 @@ class SettingTab(QWidget):
         self.auto_restore_btn.setFixedWidth(160)
         # Placeholder for automatic restoration logic
         self.auto_restore_btn.clicked.connect(self.check_updates)
+
+        self.export_zip_btn = QPushButton("Export Data (.zip)")
+        self.export_zip_btn.setFixedWidth(160)
+        self.export_zip_btn.clicked.connect(self.export_data_zip_ui)
+
+        self.import_zip_btn = QPushButton("Import Data (.zip)")
+        self.import_zip_btn.setFixedWidth(160)
+        self.import_zip_btn.clicked.connect(self.import_data_zip_ui)
         
         buttons_layout.addWidget(self.manual_restore_btn)
         buttons_layout.addWidget(self.auto_restore_btn)
+        buttons_layout.addWidget(self.export_zip_btn)
+        buttons_layout.addWidget(self.import_zip_btn)
         buttons_layout.addStretch()
         
         db_group_v_layout.addLayout(buttons_layout)
@@ -639,6 +651,143 @@ class SettingTab(QWidget):
             error_msg = f"Error in copy_files: {e}"
             self.status_text.append(error_msg)
             QMessageBox.critical(self, "Error", f"Failed to restore data: {e}")
+
+    def _backup_current_data(self):
+        """Create a timestamped backup of mongita_data and storage in backup_before_update/."""
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_root = os.path.join(get_app_dir(), "backup_before_update", f"import_{stamp}")
+        os.makedirs(backup_root, exist_ok=True)
+        mongita_dir = get_mongita_dir()
+        storage_dir = get_storage_dir()
+        if os.path.isdir(mongita_dir):
+            shutil.copytree(mongita_dir, os.path.join(backup_root, "mongita_data"), dirs_exist_ok=True)
+        if os.path.isdir(storage_dir):
+            shutil.copytree(storage_dir, os.path.join(backup_root, "storage"), dirs_exist_ok=True)
+        return backup_root
+
+    @Slot()
+    def export_data_zip_ui(self):
+        """Export all projects, DB collections, and storage files into a single ZIP."""
+        db = getattr(self.main_window, "db", None)
+        if db is None:
+            QMessageBox.warning(self, "Export Data", "No active database connection found.")
+            return
+
+        default_name = f"gnu-mau-export-{datetime.now().strftime('%Y%m%d-%H%M')}.zip"
+        zip_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export GNU Mau Data",
+            default_name,
+            "ZIP Archives (*.zip)",
+        )
+        if not zip_path:
+            return
+        if not zip_path.lower().endswith(".zip"):
+            zip_path += ".zip"
+
+        version_str = ""
+        v_path = get_resource_path("version.txt")
+        if os.path.exists(v_path):
+            try:
+                with open(v_path, "r", encoding="utf-8") as fh:
+                    version_str = fh.read().strip()
+            except Exception:
+                pass
+
+        try:
+            summary = export_data_zip(
+                db,
+                get_storage_dir(),
+                zip_path,
+                include_storage=True,
+                app_version=version_str,
+            )
+            colls = ", ".join(f"{k}: {v}" for k, v in summary["collections"].items())
+            msg = (
+                f"Exported to: {zip_path}\n"
+                f"Collections: {colls}\n"
+                f"Storage files: {summary['files_exported']}"
+            )
+            self.status_text.append(msg)
+            QMessageBox.information(self, "Export Completed", msg)
+        except Exception as e:
+            self.status_text.append(f"Export error: {e}")
+            QMessageBox.critical(self, "Export Error", f"Failed to export data: {e}")
+
+    @Slot()
+    def import_data_zip_ui(self):
+        """Import a GNU Mau ZIP archive in Merge (add without deleting) or Replace mode."""
+        db = getattr(self.main_window, "db", None)
+        if db is None:
+            QMessageBox.warning(self, "Import Data", "No active database connection found.")
+            return
+
+        zip_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select GNU Mau Export ZIP",
+            "",
+            "ZIP Archives (*.zip)",
+        )
+        if not zip_path:
+            return
+
+        dlg = ImportDataDialog(self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+
+        mode = dlg.selected_mode()
+        include_storage = dlg.include_storage_cb.isChecked()
+        keep_conflict_copy = dlg.keep_conflict_cb.isChecked()
+        create_backup = dlg.backup_cb.isChecked()
+
+        if mode == "replace":
+            confirm = QMessageBox.warning(
+                self,
+                "Confirm Replace All",
+                "This will DELETE all existing projects, notes, TODOs, reminders, and storage files before importing.\n\nContinue?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if confirm != QMessageBox.Yes:
+                return
+
+        try:
+            if create_backup:
+                bkp = self._backup_current_data()
+                self.status_text.append(f"Automatic backup created: {bkp}")
+
+            stats = import_data_zip(
+                db,
+                get_storage_dir(),
+                zip_path,
+                mode=mode,
+                include_storage=include_storage,
+                keep_conflict_copy=keep_conflict_copy,
+            )
+
+            if hasattr(self.main_window, "load_projects"):
+                self.main_window.load_projects()
+            if hasattr(self.main_window, "show_create_project_form"):
+                self.main_window.show_create_project_form()
+
+            summary_lines = [
+                f"Import completed ({stats['mode']}):",
+                f"  Projects added: {stats['projects_added']} | merged: {stats['projects_merged']}",
+                f"  Items added: {stats['items_added']} | skipped (already existed): {stats['items_skipped']}",
+                f"  Files added: {stats['files_added']} | skipped: {stats['files_skipped']} | renamed conflicts: {stats['files_renamed']}",
+            ]
+            if stats["conflicts"]:
+                summary_lines.append("  Conflicts:")
+                summary_lines.extend(f"    - {c}" for c in stats["conflicts"][:10])
+                if len(stats["conflicts"]) > 10:
+                    summary_lines.append(f"    ... and {len(stats['conflicts']) - 10} more.")
+
+            summary_text = "\n".join(summary_lines)
+            self.status_text.append(summary_text)
+            QMessageBox.information(self, "Import Completed", summary_text)
+        except Exception as e:
+            self.status_text.append(f"Import error: {e}")
+            QMessageBox.critical(self, "Import Error", f"Failed to import data: {e}")
 
     def _close_database(self):
         """Close the Mongita client so its files can be moved/replaced."""
@@ -969,3 +1118,69 @@ class SettingTab(QWidget):
     def on_update_error(self, error_msg):
         self.status_text.append(error_msg)
         QMessageBox.warning(self, "Error", error_msg)
+
+
+class ImportDataDialog(QDialog):
+    """Dialog to choose between Merge (add without deleting) and Replace All import modes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Import GNU Mau Data")
+        self.setMinimumWidth(440)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        mode_group = QGroupBox("Import Mode")
+        mode_layout = QVBoxLayout(mode_group)
+
+        self.merge_radio = QRadioButton("Agregar sin borrar (Fusionar con lo existente)")
+        self.merge_radio.setChecked(True)
+        self.replace_radio = QRadioButton("Agregar borrando todo lo que existe (Reemplazar todo)")
+
+        self.mode_btn_group = QButtonGroup(self)
+        self.mode_btn_group.addButton(self.merge_radio)
+        self.mode_btn_group.addButton(self.replace_radio)
+
+        mode_layout.addWidget(self.merge_radio)
+        mode_layout.addWidget(self.replace_radio)
+
+        self.warning_label = QLabel(
+            "Warning: Replace mode deletes all current projects, notes, TODOs, reminders, and storage files."
+        )
+        self.warning_label.setStyleSheet("color: #e74c3c; font-size: 11px;")
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setVisible(False)
+        mode_layout.addWidget(self.warning_label)
+        layout.addWidget(mode_group)
+
+        opts_group = QGroupBox("Options")
+        opts_layout = QVBoxLayout(opts_group)
+
+        self.include_storage_cb = QCheckBox("Incluir archivos del Baúl (.md) y Diagramas (.json)")
+        self.include_storage_cb.setChecked(True)
+
+        self.keep_conflict_cb = QCheckBox("Si un archivo ya existe con cambios, guardar copia (_imported)")
+        self.keep_conflict_cb.setChecked(True)
+
+        self.backup_cb = QCheckBox("Crear respaldo automático antes de importar")
+        self.backup_cb.setChecked(True)
+
+        opts_layout.addWidget(self.include_storage_cb)
+        opts_layout.addWidget(self.keep_conflict_cb)
+        opts_layout.addWidget(self.backup_cb)
+        layout.addWidget(opts_group)
+
+        self.replace_radio.toggled.connect(self._on_mode_toggled)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _on_mode_toggled(self, replace_checked: bool):
+        self.warning_label.setVisible(replace_checked)
+        self.keep_conflict_cb.setEnabled(not replace_checked)
+
+    def selected_mode(self) -> str:
+        return "replace" if self.replace_radio.isChecked() else "merge"

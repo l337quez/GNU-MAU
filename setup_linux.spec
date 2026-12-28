@@ -27,6 +27,7 @@ hiddenimports = [
     'mindmap_builder',
     'project_reminder_tab',
     'project_vault_tab',
+    'data_transfer',
 ]
 
 a = Analysis(
