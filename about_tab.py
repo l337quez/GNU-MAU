@@ -1,8 +1,27 @@
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QHBoxLayout, QFrame)
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QHBoxLayout, QFrame, QPushButton)
 from PySide6.QtGui import QPixmap
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 import os
-from utils import get_resource_path
+from utils import get_fa_icon, get_resource_path, get_app_dir
+from i18n import tr
+
+
+def _read_app_version(default="v0.3.2"):
+    """Lee la versión desde version.txt usando el fallback si no existe."""
+    for candidate in (
+        os.path.join(get_app_dir(), "version.txt"),
+        get_resource_path("version.txt"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "version.txt"),
+    ):
+        if os.path.exists(candidate):
+            try:
+                with open(candidate, "r", encoding="utf-8") as fh:
+                    text = fh.read().strip()
+                    if text:
+                        return text
+            except OSError:
+                pass
+    return default
 
 class AboutTab(QWidget):
     def __init__(self, main_window):
@@ -13,6 +32,30 @@ class AboutTab(QWidget):
         main_layout.setAlignment(Qt.AlignCenter)
         main_layout.setSpacing(20)
         main_layout.setContentsMargins(20, 20, 20, 20)
+
+        # Barra superior con botón Volver
+        top_bar = QHBoxLayout()
+        self.back_button = QPushButton(tr("back_to_projects"))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIconSize(QSize(14, 14))
+        self.back_button.setCursor(Qt.PointingHandCursor)
+        self.back_button.setStyleSheet("""
+            QPushButton {
+                background-color: #34495e;
+                color: white;
+                border-radius: 4px;
+                padding: 6px 14px;
+                font-weight: bold;
+                font-size: 13px;
+            }
+            QPushButton:hover {
+                background-color: #2c3e50;
+            }
+        """)
+        self.back_button.clicked.connect(self.main_window.show_project_tabs_view)
+        top_bar.addWidget(self.back_button)
+        top_bar.addStretch()
+        main_layout.addLayout(top_bar)
 
         header_frame = QFrame()
         header_layout = QVBoxLayout(header_frame)
@@ -65,7 +108,7 @@ class AboutTab(QWidget):
         labels_layout.setContentsMargins(20, 20, 20, 20)
 
         labels_data = [
-            ("version:", "v0.2.12 Beta"),
+            ("version:", _read_app_version("v0.3.2")),
             ("license:", "GPL V3"),
             ("packaged:", "Ronal Forero"),
             ("translated:", "Ronal Forero"),
@@ -90,3 +133,8 @@ class AboutTab(QWidget):
         main_layout.addStretch()
 
         self.setLayout(main_layout)
+
+    def retranslate_ui(self):
+        self.back_button.setText(tr("back_to_projects"))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIconSize(QSize(14, 14))

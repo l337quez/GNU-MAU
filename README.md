@@ -4,15 +4,17 @@
 
 # GNU Mau 😸🔧
 
-**GNU Mau** (Multipurpose Automation Utility) is a specialized productivity tool designed for **Backend Engineers and DevOps Professionals**. It provides a centralized hub to organize projects, store critical commands, manage credentials, and keep track of daily tasks through a streamlined, themeable interface.
+**GNU Mau** (Multipurpose Automation Utility) is a specialized productivity tool designed for **Backend Engineers and DevOps Professionals**. It provides a centralized hub to organize projects, save frequent commands, quick links and reference snippets, and keep track of daily tasks through a streamlined, themeable interface.
+
+🌐 **Landing Page / Web oficial:** [https://l337quez.github.io/GNU-MAU/](https://l337quez.github.io/GNU-MAU/) *(publicada desde [`docs/`](docs/index.html) vía GitHub Pages)*
 
 ---
 
 ## ✨ Key Features
 
-### � Project Management
+### 📁 Project Management
 
-- **Centralized Info**: Store project-specific credentials, URLs, and documentation.
+- **Centralized Info**: Store project-specific commands, URLs, quick-reference snippets, and documentation.
 - **Embedded Terminal**: Execute project commands directly from the interface using quick-access terminal buttons.
 - **Quick Copy**: One-click copying for sensitive data like API keys or server IPs.
 
@@ -45,35 +47,47 @@
 
 ---
 
-## 🚀 Setup & Installation
+## 🚀 Setup & Installation (Windows & Linux)
 
-Mau uses **Poetry** for robust dependency management, ensuring a consistent environment.
+Para una explicación exhaustiva con comandos paso a paso para ambas plataformas, consulta la **[Guía de Ejecución y Compilación (GUIA_EJECUCION.md)](GUIA_EJECUCION.md)**.
 
-### Prerequisites
+### 🐧 En Linux (Fedora / Debian / Ubuntu)
+- **Con Podman (Recomendado para desarrollo)**:
+  ```bash
+  ./start.sh
+  ```
+- **Compilar Binario Nativo (standalone ELF)**:
+  ```bash
+  ./build_linux.sh
+  ./dist/gnu-mau
+  ```
+- **Con Poetry (Desarrollo local)**:
+  ```bash
+  poetry install
+  poetry run python main.py
+  ```
 
-- Python 3.10+
-- [Poetry](https://python-poetry.org/docs/#installation)
+### 🪟 En Windows
+- **Con Poetry (Desarrollo)**:
+  ```powershell
+  poetry install
+  poetry run python main.py
+  ```
+- **Compilar Binario `.exe`**:
+  ```powershell
+  poetry run pyinstaller setup.spec --clean
+  ```
 
-### Getting Started
+### Podman / Docker
 
-1. **Install Dependencies**:
+Run the app in a container with persistent data:
 
-   ```bash
-   poetry install
-   ```
+```bash
+./start.sh
+```
 
-2. **Activate Environment**:
-
-   ```bash
-   poetry shell
-   ```
-
-3. **Launch Application**:
-   ```bash
-   python main.py
-   ```
-
-_Tip: You can also run it directly using `poetry run python main.py`._
+See [GUIA_CONTENEDOR.md](GUIA_CONTENEDOR.md) for volumes, X11 forwarding and
+troubleshooting.
 
 ---
 
@@ -89,7 +103,13 @@ To maintain a healthy codebase, please use Poetry for dependency changes:
 
 ## ⚙️ Configuration & Restoration
 
-GNU Mau includes utilities for database management and restoration in the **Settings** tab. Always ensure you have a backup of your `projects_db` if performing manual restorations.
+Configuration lives in `~/.myapp/config.json` (or `$GNU_MAU_CONFIG_DIR` inside
+a container). Data is stored in `storage/` and `mongita_data/` next to the
+application (or in `$GNU_MAU_DATA_DIR`).
+
+Automatic and manual restorations create a backup in `backup_before_update/`
+and use native Python file operations, so they work on Windows, Linux and
+macOS. Always keep a copy of your `projects_db` before restoring data.
 
 ---
 

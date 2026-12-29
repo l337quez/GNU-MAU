@@ -1,0 +1,120 @@
+name: Build Binaries on PR to main
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            spec: setup_linux.spec
+            artifact_name: gnu-mau-linux
+            artifact_path: dist/gnu-mau-linux.tar.gz
+          - os: windows-latest
+            spec: setup.spec
+            artifact_name: gnu-mau-windows
+            artifact_path: dist/gnu-mau-windows.zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Linux Qt/XCB system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 \
+            libglx-mesa0 \
+            libegl1 \
+            libdbus-1-3 \
+            libxkbcommon0 \
+            libxkbcommon-x11-0 \
+            libxcb-icccm4 \
+            libxcb-image0 \
+            libxcb-keysyms1 \
+            libxcb-randr0 \
+            libxcb-render-util0 \
+            libxcb-xinerama0 \
+            libxcb-xfixes0 \
+            libxcb-shape0 \
+            libxcb-sync1 \
+            libxcb-xkb1 \
+            libxcb-cursor0 \
+            libx11-xcb1 \
+            libxext6 \
+            libxrender1 \
+            libxi6 \
+            libxtst6 \
+            libsm6 \
+            libice6 \
+            libglib2.0-0 \
+            libfontconfig1 \
+            file
+
+      - name: Install Poetry
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "poetry==2.5.2"
+          poetry config virtualenvs.in-project true
+
+      - name: Cache Poetry virtualenv
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: ${{ runner.os }}-venv-py3.11-${{ hashFiles('poetry.lock') }}
+
+      - name: Install Python dependencies
+        run: poetry install --no-root --no-interaction --no-ansi
+
+      - name: Build binary with PyInstaller
+        run: poetry run pyinstaller ${{ matrix.spec }} --clean --noconfirm
+
+      - name: Verify and package Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test -s dist/gnu-mau
+          chmod +x dist/gnu-mau
+          file dist/gnu-mau
+          cp version.txt dist/version.txt
+          tar -czf dist/gnu-mau-linux.tar.gz -C dist gnu-mau version.txt
+          ls -lh dist/gnu-mau-linux.tar.gz
+
+      - name: Verify and package Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/GNU Mau/GNU Mau.exe")) { throw "Missing GNU Mau.exe" }
+          if ((Get-Item "dist/GNU Mau/GNU Mau.exe").Length -le 0) { throw "GNU Mau.exe is empty" }
+          if (-not (Test-Path "dist/GNU Mau/_internal")) { throw "Missing _internal directory" }
+          Copy-Item "version.txt" "dist/GNU Mau/version.txt" -Force
+          Compress-Archive -Path "dist/GNU Mau\*" -DestinationPath "dist/gnu-mau-windows.zip" -Force
+          Get-Item "dist/gnu-mau-windows.zip"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+          retention-days: 14
+          if-no-files-found: error

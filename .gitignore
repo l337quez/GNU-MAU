@@ -1,9 +1,16 @@
 .env
 dist/
-__pycache__/*
+__pycache__/
+**/__pycache__/
+*.pyc
+*.stackdump
 mongita_data/*
 storage/
 build
 build/*
 notes/
 plugins/
+.docker-data/
+backup_before_update/
+backup_before_restore/
+last_version/
