@@ -1,4 +1,4 @@
-from PySide6.QtCore import QSize, Qt, Slot
+from PySide6.QtCore import QEvent, QSize, Qt, Slot
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -54,7 +54,7 @@ class ProjectNoteTab(QWidget):
             }
             """
         )
-        self.search_input.addAction(
+        self.search_action = self.search_input.addAction(
             get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
             QLineEdit.LeadingPosition,
         )
@@ -125,6 +125,16 @@ class ProjectNoteTab(QWidget):
             self.search_input.clear()
             self.search_input.blockSignals(False)
         return found
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            if hasattr(self, "search_action"):
+                self.search_action.setIcon(get_fa_icon("magnifying-glass", color="#9cdcfe", size=14))
+            if hasattr(self, "new_note_btn"):
+                self.new_note_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+            if hasattr(self, "cards_view") and hasattr(self.cards_view, "refresh_theme_styles"):
+                self.cards_view.refresh_theme_styles()
+        super().changeEvent(event)
 
     def retranslate_ui(self):
         self.update_project_name(self.current_project_name)

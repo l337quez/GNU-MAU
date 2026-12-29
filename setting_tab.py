@@ -2,7 +2,7 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QPushButton, QHBoxLayout,
                                QGridLayout, QFileDialog, QTextEdit, QGroupBox, QCheckBox, QComboBox,
                                QApplication, QDialog, QRadioButton, QButtonGroup, QDialogButtonBox)
-from PySide6.QtCore import Slot, QTimer, Qt, QProcess, QSize
+from PySide6.QtCore import Slot, QTimer, Qt, QProcess, QSize, QEvent
 from pacmanprogress import Pacman
 from PySide6.QtWidgets import QMessageBox
 from PySide6.QtCore import QThread, Signal
@@ -13,10 +13,11 @@ from datetime import datetime
 import urllib.request
 import zipfile, tarfile, tempfile
 from data_transfer import export_data_zip, import_data_zip
-from utils import (OPTIONAL_TAB_KEYS, VisibleCheckBox, get_app_dir, get_config_path,
-                   get_fa_icon, get_mongita_dir, get_resource_path, get_storage_dir,
-                   is_macos, is_windows, load_config as load_app_config, normalize_theme,
-                   normalize_visible_tabs, save_config as save_app_config)
+from utils import (OPTIONAL_TAB_KEYS, VisibleCheckBox, get_app_dir, get_back_button_stylesheet,
+                   get_config_path, get_fa_icon, get_mongita_dir, get_resource_path,
+                   get_storage_dir, get_theme_tokens, is_macos, is_windows,
+                   load_config as load_app_config, normalize_theme, normalize_visible_tabs,
+                   save_config as save_app_config)
 from i18n import tr, set_language, get_language, get_supported_languages
 
 TAB_I18N_KEYS = {
@@ -239,19 +240,7 @@ class SettingTab(QWidget):
         self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
         self.back_button.setIconSize(QSize(14, 14))
         self.back_button.setCursor(Qt.PointingHandCursor)
-        self.back_button.setStyleSheet("""
-            QPushButton {
-                background-color: #34495e;
-                color: white;
-                border-radius: 4px;
-                padding: 6px 14px;
-                font-weight: bold;
-                font-size: 13px;
-            }
-            QPushButton:hover {
-                background-color: #2c3e50;
-            }
-        """)
+        self.back_button.setStyleSheet(get_back_button_stylesheet(self))
         self.back_button.clicked.connect(self.main_window.show_project_tabs_view)
         top_nav_layout.addWidget(self.back_button)
         
@@ -507,9 +496,24 @@ class SettingTab(QWidget):
             if hasattr(self.main_window, "retranslate_ui"):
                 self.main_window.retranslate_ui()
 
+    def _apply_theme_styles(self):
+        if hasattr(self, "back_button"):
+            self.back_button.setStyleSheet(get_back_button_stylesheet(self))
+            self.back_button.setIcon(
+                get_fa_icon("arrow-left", color=get_theme_tokens(self)["back_btn_fg"], size=14)
+            )
+        if hasattr(self, "ai_checkbox"):
+            self.ai_checkbox.setIcon(get_fa_icon('sparkles', color='#9cdcfe', size=18))
+            self.ai_checkbox.setIconSize(QSize(18, 18))
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            self._apply_theme_styles()
+        super().changeEvent(event)
+
     def retranslate_ui(self):
         self.back_button.setText(tr("back_to_projects"))
-        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color=get_theme_tokens(self)["back_btn_fg"], size=14))
         self.back_button.setIconSize(QSize(14, 14))
         self.title_label.setText(tr("settings_title"))
         self.theme_label.setText(tr("theme_label"))

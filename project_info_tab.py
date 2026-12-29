@@ -6,6 +6,7 @@ from PySide6.QtGui import QIcon, QClipboard, QColor
 import json, sys, os
 from bson.objectid import ObjectId
 from utils import (SECRET_MASK, VisibleCheckBox, format_project_header, get_fa_icon,
+                   get_theme_tokens, is_monochrome_dark_theme,
                    make_relative_path, open_system_terminal, open_browser, is_windows,
                    is_widget_dark, create_table_action_button, create_table_actions_container,
                    style_table_action_button, refresh_table_action_buttons)
@@ -44,12 +45,15 @@ class _PinnedInfoRowDelegate(QStyledItemDelegate):
         if not is_pinned:
             return
 
+        mono = is_monochrome_dark_theme(option.widget)
+        fill_color = QColor(255, 255, 255, 18) if mono else QColor(59, 130, 246, 22)
+        bar_color = QColor(get_theme_tokens(option.widget)["accent"])
         painter.save()
         if not (option.state & QStyle.State_Selected):
-            painter.fillRect(option.rect, QColor(59, 130, 246, 22))
+            painter.fillRect(option.rect, fill_color)
         if index.column() == 0:
             bar_rect = QRect(option.rect.x(), option.rect.y(), 3, option.rect.height())
-            painter.fillRect(bar_rect, QColor("#3b82f6"))
+            painter.fillRect(bar_rect, bar_color)
         painter.restore()
 
 class ProjectInfoTab(QWidget):
@@ -71,7 +75,7 @@ class ProjectInfoTab(QWidget):
         buttons_layout = QHBoxLayout()
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText(tr("search_by_key"))
-        self.search_input.addAction(
+        self.search_action = self.search_input.addAction(
             get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
             QLineEdit.LeadingPosition,
         )
@@ -420,7 +424,7 @@ class ProjectInfoTab(QWidget):
         font.setBold(is_pinned)
         key_item.setFont(font)
         key_item.setIcon(
-            get_fa_icon("thumbtack", color="#3b82f6", size=13) if is_pinned else QIcon()
+            get_fa_icon("thumbtack", color=get_theme_tokens(self)["accent"], size=13) if is_pinned else QIcon()
         )
 
     def _update_pin_button(self, pin_btn, pinned):
@@ -432,6 +436,12 @@ class ProjectInfoTab(QWidget):
 
     def _refresh_action_buttons(self):
         refresh_table_action_buttons(self.additional_info_table, 3, self)
+        if hasattr(self, "search_action"):
+            self.search_action.setIcon(get_fa_icon("magnifying-glass", color="#9cdcfe", size=14))
+        for row in range(self.additional_info_table.rowCount()):
+            key_item = self.additional_info_table.item(row, 1)
+            if key_item is not None and bool(key_item.data(Qt.UserRole + 2)):
+                self._apply_key_pin_style(key_item, True)
 
     def changeEvent(self, event):
         if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):

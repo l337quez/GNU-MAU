@@ -377,6 +377,8 @@ TRANSLATIONS = {
         # About Tab
         "about_title": "About GNU Mau",
         "about_subtitle": "Modular Application Utility",
+        "about_description": "<b>GNU Mau</b>, the <i>Modular Application Utility</i>, is a cross-platform program (GNU Linux, Windows) <br>that helps organize project commands, quick info, tasks, notes, Markdown vault, diagrams and reminders. <br>Designed for backend and DevOps developers, open-source and 100% local.",
+        "about_website": "website:",
     },
     "es": {
         # App & Window
@@ -746,6 +748,8 @@ TRANSLATIONS = {
         # About Tab
         "about_title": "Acerca de GNU Mau",
         "about_subtitle": "Modular Application Utility",
+        "about_description": "<b>GNU Mau</b>, la <i>Modular Application Utility</i>, es un programa multiplataforma (GNU Linux, Windows) <br>para organizar comandos, información rápida, tareas, notas, Baúl Markdown, diagramas y recordatorios. <br>Pensado para desarrolladores backend y DevOps, open-source y 100% local.",
+        "about_website": "sitio web:",
     }
 }
 

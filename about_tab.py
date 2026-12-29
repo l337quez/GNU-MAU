@@ -1,9 +1,12 @@
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QLabel, QHBoxLayout, QFrame, QPushButton)
 from PySide6.QtGui import QPixmap
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QEvent
 import os
-from utils import get_fa_icon, get_resource_path, get_app_dir
+from utils import get_fa_icon, get_resource_path, get_app_dir, get_back_button_stylesheet, get_theme_tokens
 from i18n import tr
+
+
+LANDING_URL = "https://l337quez.github.io/GNU-MAU/"
 
 
 def _read_app_version(default="v0.3.2"):
@@ -39,19 +42,7 @@ class AboutTab(QWidget):
         self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
         self.back_button.setIconSize(QSize(14, 14))
         self.back_button.setCursor(Qt.PointingHandCursor)
-        self.back_button.setStyleSheet("""
-            QPushButton {
-                background-color: #34495e;
-                color: white;
-                border-radius: 4px;
-                padding: 6px 14px;
-                font-weight: bold;
-                font-size: 13px;
-            }
-            QPushButton:hover {
-                background-color: #2c3e50;
-            }
-        """)
+        self.back_button.setStyleSheet(get_back_button_stylesheet(self))
         self.back_button.clicked.connect(self.main_window.show_project_tabs_view)
         top_bar.addWidget(self.back_button)
         top_bar.addStretch()
@@ -82,11 +73,7 @@ class AboutTab(QWidget):
 
         main_layout.addWidget(header_frame)
 
-        self.version_label = QLabel(
-            "<b>GNU Mau</b>, the <i>Modular Application Utility</i>, is a cross-platform program (GNU Linux, Windows) <br>"
-            "that helps us organize tasks, notes and credentials in projects. It is designed for backend and <br>"
-            "DevOps developers, but it is an open-source utility that can be used by anyone."
-        )
+        self.version_label = QLabel(tr("about_description"))
         self.version_label.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(self.version_label)
 
@@ -121,6 +108,14 @@ class AboutTab(QWidget):
             lbl = QLabel(f"<b>{title}</b> {value}")
             lbl.setAlignment(Qt.AlignCenter)
             labels_layout.addWidget(lbl)
+
+        self.website_label = QLabel()
+        self.website_label.setAlignment(Qt.AlignCenter)
+        self.website_label.setOpenExternalLinks(True)
+        self.website_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.website_label.setCursor(Qt.PointingHandCursor)
+        self._update_website_label()
+        labels_layout.addWidget(self.website_label)
         
         main_layout.addWidget(labels_frame)
 
@@ -134,7 +129,30 @@ class AboutTab(QWidget):
 
         self.setLayout(main_layout)
 
+    def _update_website_label(self):
+        link_color = get_theme_tokens(self)["link_fg"]
+        self.website_label.setText(
+            f'<b>{tr("about_website")}</b> '
+            f'<a href="{LANDING_URL}" style="color: {link_color}; text-decoration: none;">{LANDING_URL}</a>'
+        )
+
+    def _apply_theme_styles(self):
+        if hasattr(self, "back_button"):
+            self.back_button.setStyleSheet(get_back_button_stylesheet(self))
+            self.back_button.setIcon(
+                get_fa_icon("arrow-left", color=get_theme_tokens(self)["back_btn_fg"], size=14)
+            )
+        if hasattr(self, "website_label"):
+            self._update_website_label()
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            self._apply_theme_styles()
+        super().changeEvent(event)
+
     def retranslate_ui(self):
         self.back_button.setText(tr("back_to_projects"))
-        self.back_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=14))
+        self.back_button.setIcon(get_fa_icon("arrow-left", color=get_theme_tokens(self)["back_btn_fg"], size=14))
         self.back_button.setIconSize(QSize(14, 14))
+        self.version_label.setText(tr("about_description"))
+        self._update_website_label()

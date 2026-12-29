@@ -49,6 +49,7 @@ from utils import (
     format_project_header,
     get_fa_icon,
     get_resource_path,
+    get_segmented_button_styles,
     is_linux,
     is_widget_dark,
     refresh_table_action_buttons,
@@ -346,7 +347,7 @@ class ProjectReminderTab(QWidget):
             }
             """
         )
-        self.search_input.addAction(
+        self.search_action = self.search_input.addAction(
             get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
             QLineEdit.LeadingPosition,
         )
@@ -510,29 +511,7 @@ class ProjectReminderTab(QWidget):
         )
 
     def _update_filter_buttons(self):
-        active_style = """
-            QPushButton {
-                background-color: #3b82f6;
-                color: #ffffff;
-                font-weight: bold;
-                border: 1px solid #2563eb;
-                border-radius: 6px;
-                padding: 4px 12px;
-                font-size: 12px;
-            }
-        """
-        inactive_style = """
-            QPushButton {
-                background-color: rgba(128, 128, 128, 0.12);
-                border: 1px solid rgba(128, 128, 128, 0.25);
-                border-radius: 6px;
-                padding: 4px 12px;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.22);
-            }
-        """
+        active_style, inactive_style = get_segmented_button_styles(self, pad_h=12)
         for fkey, btn in self.filter_buttons.items():
             btn.setStyleSheet(active_style if fkey == self._active_filter else inactive_style)
 
@@ -1084,6 +1063,12 @@ class ProjectReminderTab(QWidget):
 
     def _refresh_action_buttons(self):
         refresh_table_action_buttons(self.reminders_table, self.ACTIONS_COL, self)
+        if hasattr(self, "search_action"):
+            self.search_action.setIcon(get_fa_icon("magnifying-glass", color="#9cdcfe", size=14))
+        if hasattr(self, "new_reminder_btn"):
+            self.new_reminder_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
+        if hasattr(self, "filter_buttons"):
+            self._update_filter_buttons()
 
     def changeEvent(self, event):
         if event.type() in (

@@ -16,7 +16,7 @@ from bson.objectid import ObjectId
 
 from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
-from utils import clean_text_format, get_fa_icon, is_widget_dark
+from utils import clean_text_format, get_fa_icon, get_theme_tokens, is_widget_dark
 from i18n import tr
 
 
@@ -138,7 +138,7 @@ class KanbanCardDelegate(QStyledItemDelegate):
                 bg_color = QColor("#282c34") if win_color.name() == "#1e1e1e" else pal.base().color()
                 if bg_color == win_color:
                     bg_color = win_color.lighter(130)
-                border_color = pal.highlight().color() if is_selected else (QColor("#525866") if is_hover else QColor("#3a3f4b"))
+                border_color = QColor(get_theme_tokens()["accent"]) if is_selected else (QColor("#525866") if is_hover else QColor("#3a3f4b"))
                 title_color = QColor("#f3f4f6")
                 snip_color = QColor("#9ca3af")
                 badge_bg = QColor("#065f46") if index.data(Qt.UserRole + 3) else QColor("#374151")
@@ -361,10 +361,14 @@ class KanbanCardDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
         footer.addWidget(self.btn_cancel)
 
+        tokens = get_theme_tokens(self)
         self.btn_save = QPushButton(tr("btn_save", "Save"))
-        self.btn_save.setIcon(get_fa_icon("floppy-disk", color="#ffffff", size=14))
+        self.btn_save.setIcon(get_fa_icon("floppy-disk", color=tokens["accent_fg"], size=14))
         self.btn_save.setIconSize(QSize(14, 14))
-        self.btn_save.setStyleSheet("background-color: #3b82f6; color: white; font-weight: bold; padding: 6px 18px; border-radius: 6px;")
+        self.btn_save.setStyleSheet(
+            f"background-color: {tokens['accent']}; color: {tokens['accent_fg']}; "
+            "font-weight: bold; padding: 6px 18px; border-radius: 6px;"
+        )
         self.btn_save.clicked.connect(self.save_card)
         footer.addWidget(self.btn_save)
 

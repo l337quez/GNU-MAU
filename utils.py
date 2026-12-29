@@ -40,7 +40,7 @@ except ImportError:
     load_dotenv = None  # Handled in main.py
 
 
-def format_project_header(project_name: str) -> str:
+def format_project_header(project_name: str, widget: QWidget | None = None) -> str:
     """Encabezado HTML reutilizable: prefijo i18n + nombre del proyecto."""
     from i18n import tr
 
@@ -48,8 +48,9 @@ def format_project_header(project_name: str) -> str:
         return ""
     prefix = html.escape(str(tr("project_prefix")))
     safe_name = html.escape(str(project_name))
+    prefix_color = get_theme_tokens(widget)["header_prefix"]
     return (
-        f"<span style='color: #9cdcfe; font-size: 13px; font-weight: 600; "
+        f"<span style='color: {prefix_color}; font-size: 13px; font-weight: 600; "
         f"text-transform: uppercase; letter-spacing: 0.5px;'>{prefix}</span> "
         f"<span style='font-size: 16px; font-weight: bold;'>{safe_name}</span>"
     )
@@ -125,9 +126,9 @@ def get_fa_icon(name, color="#888888", size=20):
     from PySide6.QtSvg import QSvgRenderer
 
     # El azul pálido de acento casi no se ve sobre fondos claros: usar un azul medio
-    # con contraste suficiente tanto en temas oscuros como claros.
+    # en temas con acento azul o gris claro neutro en dark_theme monocromático.
     if str(color).lower() == "#9cdcfe":
-        color = "#3b82f6"
+        color = get_theme_tokens()["icon_accent"]
 
     relative_svg = os.path.join("fontawesome-free-6.5.2-desktop", "svgs", "solid", f"{name}.svg")
     svg_path = get_resource_path(relative_svg)
@@ -194,13 +195,14 @@ def style_table_action_button(
     if is_dark is None:
         is_dark = is_widget_dark(btn)
 
+    tokens = get_theme_tokens(btn)
     icon_name = "eye-slash" if role == "reveal" and is_active else ACTION_ICON_MAP[role]
     if is_active and role == "complete":
         color = "#4CAF50"
     elif is_active and role in ("pin", "reveal"):
-        color = "#3b82f6"
+        color = tokens["accent"]
     else:
-        color = "#94a3b8" if is_dark else "#64748b"
+        color = tokens["icon_muted"]
 
     btn.setIcon(get_fa_icon(icon_name, color=color, size=14))
 
@@ -366,6 +368,8 @@ def normalize_theme(theme_name):
         "arctic_mist": "arctic_mist",
         "amber dusk": "amber_dusk",
         "amber_dusk": "amber_dusk",
+        "cobalt dark": "cobalt_dark",
+        "cobalt_dark": "cobalt_dark",
         "dark theme": "dark_theme",
         "dark_theme": "dark_theme",
         "light theme": "light_theme",
@@ -458,6 +462,120 @@ def is_dark_theme(theme_name):
         return False
     r, g, b = (int(match.group(1)[i:i + 2], 16) for i in (0, 2, 4))
     return (0.299 * r + 0.587 * g + 0.114 * b) < 128
+
+
+def get_active_theme_name(widget: QWidget | None = None) -> str:
+    """Devuelve el nombre canónico del tema activo."""
+    if widget is not None:
+        win = widget.window()
+        for obj in (widget, win):
+            if obj is not None:
+                theme = getattr(obj, "_theme_name", None)
+                if theme:
+                    return normalize_theme(theme)
+    app = QApplication.instance()
+    if app is not None:
+        prop = app.property("mau_theme")
+        if prop:
+            return normalize_theme(prop)
+    return normalize_theme(load_config().get("theme", "light_theme"))
+
+
+def is_monochrome_dark_theme(widget: QWidget | None = None) -> bool:
+    """True cuando está activo el tema oscuro neutro (blanco y grises, sin azul)."""
+    return get_active_theme_name(widget) == "dark_theme"
+
+
+def get_theme_tokens(widget: QWidget | None = None) -> dict[str, str]:
+    """Tokens semánticos de color dependientes del tema activo."""
+    if is_monochrome_dark_theme(widget):
+        return {
+            "accent": "#e5e5e5",
+            "accent_hover": "#ffffff",
+            "accent_border": "#a3a3a3",
+            "accent_fg": "#181818",
+            "accent_soft_bg": "rgba(255, 255, 255, 0.12)",
+            "accent_soft_fg": "#f0f0f0",
+            "accent_tint_bg": "rgba(255, 255, 255, 0.08)",
+            "icon_accent": "#d4d4d4",
+            "icon_muted": "#9a9a9a",
+            "header_prefix": "#a3a3a3",
+            "link_fg": "#e5e5e5",
+            "back_btn_bg": "#2c2c2c",
+            "back_btn_hover": "#3a3a3a",
+            "back_btn_fg": "#f2f2f2",
+            "code_fg": "#f0f0f0",
+        }
+
+    is_dark = is_widget_dark(widget) if widget is not None else is_dark_theme(get_active_theme_name())
+    return {
+        "accent": "#3b82f6",
+        "accent_hover": "#2563eb",
+        "accent_border": "#2563eb",
+        "accent_fg": "#ffffff",
+        "accent_soft_bg": "rgba(59, 130, 246, 0.22)" if is_dark else "rgba(59, 130, 246, 0.12)",
+        "accent_soft_fg": "#93c5fd" if is_dark else "#2563eb",
+        "accent_tint_bg": "rgba(59, 130, 246, 0.14)" if is_dark else "rgba(59, 130, 246, 0.08)",
+        "icon_accent": "#3b82f6",
+        "icon_muted": "#94a3b8" if is_dark else "#64748b",
+        "header_prefix": "#9cdcfe",
+        "link_fg": "#60a5fa" if is_dark else "#2563eb",
+        "back_btn_bg": "#34495e",
+        "back_btn_hover": "#2c3e50",
+        "back_btn_fg": "#ffffff",
+        "code_fg": "#93c5fd" if is_dark else "#be123c",
+    }
+
+
+def get_back_button_stylesheet(widget: QWidget | None = None, *, margin_bottom: int = 0) -> str:
+    """QSS uniforme para botones de navegación/acción tipo 'Volver a Proyectos'."""
+    tokens = get_theme_tokens(widget)
+    mb = f"margin-bottom: {margin_bottom}px;" if margin_bottom else ""
+    border_rule = "border: 1px solid #484848;" if is_monochrome_dark_theme(widget) else "border: none;"
+    return f"""
+        QPushButton {{
+            background-color: {tokens['back_btn_bg']};
+            color: {tokens['back_btn_fg']};
+            {border_rule}
+            border-radius: 5px;
+            padding: 6px 14px;
+            font-weight: bold;
+            font-size: 13px;
+            {mb}
+        }}
+        QPushButton:hover {{
+            background-color: {tokens['back_btn_hover']};
+        }}
+    """
+
+
+def get_segmented_button_styles(widget: QWidget | None = None, *, pad_h: int = 12) -> tuple[str, str]:
+    """Devuelve (active_qss, inactive_qss) para botones segmentados adaptados al tema."""
+    tokens = get_theme_tokens(widget)
+    active_style = f"""
+        QPushButton {{
+            background-color: {tokens['accent']};
+            color: {tokens['accent_fg']};
+            font-weight: bold;
+            border: 1px solid {tokens['accent_border']};
+            border-radius: 6px;
+            padding: 4px {pad_h}px;
+            font-size: 12px;
+        }}
+    """
+    inactive_style = f"""
+        QPushButton {{
+            background-color: rgba(128, 128, 128, 0.12);
+            border: 1px solid rgba(128, 128, 128, 0.25);
+            border-radius: 6px;
+            padding: 4px {pad_h}px;
+            font-size: 12px;
+        }}
+        QPushButton:hover {{
+            background-color: rgba(128, 128, 128, 0.22);
+        }}
+    """
+    return active_style, inactive_style
 
 
 def get_theme_stylesheet(theme_name):
@@ -702,13 +820,16 @@ class VisibleCheckBox(QCheckBox):
         y = max(0.0, (self.height() - box) / 2.0)
         rect = QRectF(x, y, box, box)
 
-        accent = QColor("#3b82f6")
+        tokens = get_theme_tokens(self)
+        accent = QColor(tokens["accent"])
+        check_fg = QColor(tokens["accent_fg"])
+        unchecked_border = QColor("#7a7a7a") if is_monochrome_dark_theme(self) else QColor("#7a828e")
         if self.isChecked():
             painter.setPen(Qt.NoPen)
             painter.setBrush(accent)
             painter.drawRoundedRect(rect, 3.5, 3.5)
 
-            check_pen = QPen(QColor("#ffffff"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            check_pen = QPen(check_fg, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             painter.setPen(check_pen)
             path = QPainterPath()
             path.moveTo(x + 3.5, y + 8.3)
@@ -716,7 +837,7 @@ class VisibleCheckBox(QCheckBox):
             path.lineTo(x + 12.5, y + 4.7)
             painter.drawPath(path)
         else:
-            border_color = accent if self.underMouse() else QColor("#7a828e")
+            border_color = accent if self.underMouse() else unchecked_border
             painter.setPen(QPen(border_color, 1.5))
             painter.setBrush(QColor(128, 128, 128, 22))
             painter.drawRoundedRect(rect, 3.5, 3.5)

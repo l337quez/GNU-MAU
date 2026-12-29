@@ -26,6 +26,8 @@ from utils import (
     clean_text_format,
     format_project_header,
     get_fa_icon,
+    get_theme_tokens,
+    is_monochrome_dark_theme,
     is_widget_dark,
 )
 
@@ -179,10 +181,12 @@ class ProjectVaultTab(QWidget):
 
     def _build_preview_css(self) -> str:
         is_dark = is_widget_dark(self)
-        text_fg = "#e2e8f0" if is_dark else "#0f172a"
-        code_fg = "#93c5fd" if is_dark else "#be123c"
-        quote_bg = "rgba(59, 130, 246, 0.14)" if is_dark else "rgba(59, 130, 246, 0.08)"
-        link_fg = "#60a5fa" if is_dark else "#2563eb"
+        tokens = get_theme_tokens(self)
+        text_fg = "#f0f0f0" if is_monochrome_dark_theme(self) else ("#e2e8f0" if is_dark else "#0f172a")
+        code_fg = tokens["code_fg"]
+        quote_bg = tokens["accent_tint_bg"]
+        quote_border = tokens["accent"]
+        link_fg = tokens["link_fg"]
         return f"""
         <style>
             body {{
@@ -212,7 +216,7 @@ class ProjectVaultTab(QWidget):
                 font-family: 'Consolas', 'Monaco', monospace;
             }}
             blockquote {{
-                border-left: 4px solid #3b82f6;
+                border-left: 4px solid {quote_border};
                 margin: 10px 0;
                 padding: 8px 16px;
                 color: {text_fg};
@@ -270,7 +274,7 @@ class ProjectVaultTab(QWidget):
             }
             """
         )
-        self.search_input.addAction(
+        self.search_action = self.search_input.addAction(
             get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
             QLineEdit.LeadingPosition,
         )
@@ -544,9 +548,12 @@ class ProjectVaultTab(QWidget):
         row_layout.addWidget(checkbox)
 
         icon_label = QLabel()
+        icon_label.setObjectName("vault_doc_icon_label")
         icon_label.setStyleSheet("background: transparent;")
         icon_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        icon_label.setPixmap(get_fa_icon("file-lines", color="#3b82f6", size=14).pixmap(QSize(14, 14)))
+        icon_label.setPixmap(
+            get_fa_icon("file-lines", color=get_theme_tokens(self)["icon_accent"], size=14).pixmap(QSize(14, 14))
+        )
         row_layout.addWidget(icon_label)
 
         name_label = QLabel(display_name)
@@ -945,12 +952,39 @@ class ProjectVaultTab(QWidget):
                     return True
         return super().eventFilter(source, event)
 
+    def _refresh_theme_icons(self):
+        if hasattr(self, "search_action"):
+            self.search_action.setIcon(get_fa_icon("magnifying-glass", color="#9cdcfe", size=14))
+        for attr, icon_name in (
+            ("new_doc_btn", "plus"),
+            ("save_btn", "floppy-disk"),
+            ("clean_button", "broom"),
+            ("link_btn", "link"),
+            ("quote_btn", "quote-left"),
+        ):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setIcon(get_fa_icon(icon_name, color="#9cdcfe", size=14))
+        if hasattr(self, "mode_btn"):
+            self.mode_btn.setIcon(
+                get_fa_icon("pen" if self.mode_btn.isChecked() else "eye", color="#9cdcfe", size=14)
+            )
+        if hasattr(self, "docs_list_widget"):
+            pix = get_fa_icon("file-lines", color=get_theme_tokens(self)["icon_accent"], size=14).pixmap(QSize(14, 14))
+            for i in range(self.docs_list_widget.count()):
+                row_w = self.docs_list_widget.itemWidget(self.docs_list_widget.item(i))
+                if row_w is not None:
+                    ic = row_w.findChild(QLabel, "vault_doc_icon_label")
+                    if ic is not None:
+                        ic.setPixmap(pix)
+
     def changeEvent(self, event):
         if event.type() in (
             QEvent.PaletteChange,
             QEvent.ApplicationPaletteChange,
             QEvent.StyleChange,
         ):
+            self._refresh_theme_icons()
             if self.current_doc_file and self.mode_btn.isChecked():
                 self.render_markdown()
         super().changeEvent(event)

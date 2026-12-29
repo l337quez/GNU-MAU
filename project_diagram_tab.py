@@ -6,7 +6,10 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
 from PySide6.QtCore import Qt, Slot, QByteArray, QObject, QEvent, QTimer
 import os
 import json
-from utils import VisibleCheckBox, format_project_header, get_fa_icon, is_widget_dark
+from utils import (
+    VisibleCheckBox, format_project_header, get_fa_icon,
+    get_theme_tokens, is_monochrome_dark_theme, is_widget_dark,
+)
 from i18n import tr
 from mindmap_builder import (
     MINDMAP_BRANCH_COLORS, MINDMAP_ROOT_COLOR, compute_mindmap_node_size
@@ -530,7 +533,7 @@ def _patched_draw_normal_line(painter, connection, style):
     # Indicador visual discreto para arrastrar el punto medio del conector
     if selected or getattr(geom, "hovered", False):
         painter.save()
-        painter.setPen(QPen(QColor("#3b82f6"), 2.0))
+        painter.setPen(QPen(QColor(get_theme_tokens()["accent"]), 2.0))
         painter.setBrush(QColor("#ffffff"))
         painter.drawEllipse(handle_pt, 5.0, 5.0)
         painter.restore()
@@ -1945,17 +1948,27 @@ class ProjectDiagramTab(QWidget):
     ):
         """Configura un botón cuadrado solo-icono de 32x32 con hover adaptativo al tema."""
         is_dark = is_widget_dark(self)
+        mono = is_monochrome_dark_theme(self)
+        tokens = get_theme_tokens(self)
         if active:
-            icon_color = "#3b82f6"
-            rest_bg = "rgba(59, 130, 246, 0.16)"
-            rest_border = "1px solid rgba(59, 130, 246, 0.45)"
+            icon_color = tokens["accent"]
+            rest_bg = tokens["accent_soft_bg"]
+            rest_border = f"1px solid {'rgba(255, 255, 255, 0.40)' if mono else 'rgba(59, 130, 246, 0.45)'}"
         else:
-            icon_color = "#cbd5e1" if is_dark else "#475569"
+            icon_color = "#d4d4d4" if mono else ("#cbd5e1" if is_dark else "#475569")
             rest_bg = "rgba(128, 128, 128, 0.10)"
             rest_border = "1px solid rgba(128, 128, 128, 0.22)"
 
-        hover_bg = "rgba(59, 130, 246, 0.18)" if is_dark else "rgba(59, 130, 246, 0.12)"
-        pressed_bg = "rgba(59, 130, 246, 0.28)" if is_dark else "rgba(59, 130, 246, 0.22)"
+        if mono:
+            hover_bg = "rgba(255, 255, 255, 0.14)"
+            pressed_bg = "rgba(255, 255, 255, 0.22)"
+            hover_border = "1px solid rgba(255, 255, 255, 0.45)"
+            pressed_border = "1px solid #ffffff"
+        else:
+            hover_bg = "rgba(59, 130, 246, 0.18)" if is_dark else "rgba(59, 130, 246, 0.12)"
+            pressed_bg = "rgba(59, 130, 246, 0.28)" if is_dark else "rgba(59, 130, 246, 0.22)"
+            hover_border = "1px solid rgba(59, 130, 246, 0.55)"
+            pressed_border = "1px solid #3b82f6"
 
         btn.setText("")
         btn.setFixedSize(32, 32)
@@ -1979,11 +1992,11 @@ class ProjectDiagramTab(QWidget):
             }}
             QPushButton:hover {{
                 background-color: {hover_bg};
-                border: 1px solid rgba(59, 130, 246, 0.55);
+                border: {hover_border};
             }}
             QPushButton:pressed {{
                 background-color: {pressed_bg};
-                border: 1px solid #3b82f6;
+                border: {pressed_border};
                 padding: 0px;
             }}
             """
@@ -1993,8 +2006,10 @@ class ProjectDiagramTab(QWidget):
         if not hasattr(self, "new_btn"):
             return
         is_dark = is_widget_dark(self)
+        mono = is_monochrome_dark_theme(self)
         new_hover = "rgba(128, 128, 128, 0.24)" if is_dark else "rgba(15, 23, 42, 0.10)"
         new_pressed = "rgba(128, 128, 128, 0.34)" if is_dark else "rgba(15, 23, 42, 0.16)"
+        hover_border = "rgba(255, 255, 255, 0.45)" if mono else "rgba(59, 130, 246, 0.50)"
         self.new_btn.setIcon(get_fa_icon("plus", color="#9cdcfe", size=14))
         self.new_btn.setIconSize(QSize(14, 14))
         self.new_btn.setStyleSheet(
@@ -2009,7 +2024,7 @@ class ProjectDiagramTab(QWidget):
             }}
             QPushButton:hover {{
                 background-color: {new_hover};
-                border: 1px solid rgba(59, 130, 246, 0.50);
+                border: 1px solid {hover_border};
             }}
             QPushButton:pressed {{
                 background-color: {new_pressed};

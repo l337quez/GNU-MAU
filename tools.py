@@ -17,7 +17,7 @@ import ipaddress
 import base64
 import shlex
 from urllib.parse import urlparse
-from utils import get_fa_icon, is_windows, is_widget_dark
+from utils import get_fa_icon, get_theme_tokens, is_monochrome_dark_theme, is_windows, is_widget_dark
 from i18n import tr
 
 COMMON_HEADERS = [
@@ -362,12 +362,45 @@ class CurlClientWidget(QWidget):
         self.update_body_state(self.method_combo.currentText())
 
     def _apply_theme_styles(self):
+        tokens = get_theme_tokens(self)
+        mono = is_monochrome_dark_theme(self)
         dark = is_widget_dark(self)
-        input_bg = "#2d3139" if dark else "#ffffff"
-        input_fg = "#e2e8f0" if dark else "#0f172a"
-        border = "#475569" if dark else "#cbd5e1"
-        resp_bg = "#1e222a" if dark else "#f8fafc"
-        toggle_bg = "#2d3139" if dark else "#f1f5f9"
+        input_bg = "#222222" if mono else ("#2d3139" if dark else "#ffffff")
+        input_fg = "#f0f0f0" if mono else ("#e2e8f0" if dark else "#0f172a")
+        border = "#3c3c3c" if mono else ("#475569" if dark else "#cbd5e1")
+        resp_bg = "#1c1c1c" if mono else ("#1e222a" if dark else "#f8fafc")
+        toggle_bg = "#262626" if mono else ("#2d3139" if dark else "#f1f5f9")
+        focus_border = tokens["accent"]
+        if hasattr(self, "send_button"):
+            self.send_button.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {'#e5e5e5' if mono else '#3498db'};
+                    color: {'#181818' if mono else 'white'};
+                    border-radius: 5px;
+                    font-weight: bold;
+                    font-size: 14px;
+                }}
+                QPushButton:hover {{
+                    background-color: {'#ffffff' if mono else '#2980b9'};
+                }}
+            """)
+        if hasattr(self, "run_raw_curl_btn"):
+            self.run_raw_curl_btn.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {'#e5e5e5' if mono else '#2980b9'};
+                    color: {'#181818' if mono else 'white'};
+                    border-radius: 5px;
+                    font-weight: bold;
+                    font-size: 14px;
+                }}
+                QPushButton:hover {{
+                    background-color: {'#ffffff' if mono else '#3498db'};
+                }}
+            """)
+        if hasattr(self, "gen_copy_btn"):
+            self.gen_copy_btn.setIcon(get_fa_icon("copy", color="#9cdcfe", size=14))
+        if hasattr(self, "ver_paste_btn"):
+            self.ver_paste_btn.setIcon(get_fa_icon("paste", color="#9cdcfe", size=14))
 
         self.method_combo.setStyleSheet(
             f"QComboBox {{ background-color: {input_bg}; color: {input_fg}; border: 1px solid {border}; "
@@ -377,7 +410,7 @@ class CurlClientWidget(QWidget):
         self.url_input.setStyleSheet(
             f"QLineEdit {{ background-color: {input_bg}; color: {input_fg}; border: 1px solid {border}; "
             "border-radius: 5px; padding: 5px 10px; font-size: 13px; }"
-            "QLineEdit:focus { border: 1px solid #3b82f6; }"
+            f"QLineEdit:focus {{ border: 1px solid {focus_border}; }}"
         )
 
         base_toggle = (
@@ -391,7 +424,11 @@ class CurlClientWidget(QWidget):
             base_toggle + "QPushButton:checked { background-color: #9b59b6; color: white; border: 1px solid #8e44ad; }"
         )
         self.follow_redirects_check.setStyleSheet(
-            base_toggle + "QPushButton:checked { background-color: #3498db; color: white; border: 1px solid #2980b9; }"
+            base_toggle + (
+                f"QPushButton:checked {{ background-color: {tokens['accent']}; color: {tokens['accent_fg']}; border: 1px solid {tokens['accent_border']}; }}"
+                if mono else
+                "QPushButton:checked { background-color: #3498db; color: white; border: 1px solid #2980b9; }"
+            )
         )
         self.verbose_check.setStyleSheet(
             base_toggle + "QPushButton:checked { background-color: #f1c40f; color: black; border: 1px solid #f39c12; }"
@@ -445,8 +482,8 @@ class CurlClientWidget(QWidget):
         if method in ["GET", "HEAD", "OPTIONS"]:
             self.body_edit.setReadOnly(True)
             self.body_edit.setPlaceholderText(f"Body is not available for {method} requests.")
-            ro_bg = "#1e222a" if dark else "#f1f5f9"
-            ro_fg = "#94a3b8" if dark else "#64748b"
+            ro_bg = "#1c1c1c" if is_monochrome_dark_theme(self) else ("#1e222a" if dark else "#f1f5f9")
+            ro_fg = get_theme_tokens(self)["icon_muted"]
             self.body_edit.setStyleSheet(f"background-color: {ro_bg}; color: {ro_fg};")
         else:
             self.body_edit.setReadOnly(False)

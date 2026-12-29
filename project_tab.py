@@ -699,6 +699,12 @@ class ProjectTab(QWidget):
 
     def _refresh_action_buttons(self):
         refresh_table_action_buttons(self.additional_info_table, 2, self)
+        if hasattr(self, "secret_checkbox"):
+            self.secret_checkbox.setIcon(get_fa_icon("lock", color="#9cdcfe", size=14))
+        if hasattr(self, "action_selector"):
+            self.action_selector.setItemIcon(0, get_fa_icon("ban", color="#9cdcfe", size=14))
+            self.action_selector.setItemIcon(1, get_fa_icon("terminal", color="#9cdcfe", size=14))
+            self.action_selector.setItemIcon(2, get_fa_icon("globe", color="#9cdcfe", size=14))
 
     def changeEvent(self, event):
         if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):

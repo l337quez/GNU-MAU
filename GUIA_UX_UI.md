@@ -18,7 +18,7 @@ Referencia viva de los criterios visuales, tokens de color, iconografía y patro
 
 ### Temas disponibles
 - **`light_theme`**: tema claro nativo de Qt (`get_theme_stylesheet()` devuelve `""`).
-- **Temas QSS en `themes/`**: `dark_theme.qss`, `tokyo_night.qss`, `arctic_mist.qss`, `solarized_light.qss`.
+- **Temas QSS en `themes/`**: `dark_theme.qss`, `cobalt_dark.qss`, `tokyo_night.qss`, `arctic_mist.qss`, `solarized_light.qss`.
 - **`utils.is_dark_theme(theme_name)` / `utils.is_widget_dark(widget)`**: calculan la luminancia (`0.299*R + 0.587*G + 0.114*B < 128`) para adaptar iconos y pintura custom (`QPainter`).
 
 ### Cuidados obligatorios frente al QSS global

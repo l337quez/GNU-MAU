@@ -5,14 +5,15 @@ from PySide6.QtWidgets import (
     QApplication, QLabel, QSplitter, QStackedWidget, QSizePolicy,
     QComboBox, QMenu
 )
-from PySide6.QtCore import QTimer, Qt, QSize, QPoint
+from PySide6.QtCore import QTimer, Qt, QSize, QPoint, QEvent
 from PySide6.QtGui import QTextCursor, QTextCharFormat, QFont
 # Other imports
 from bson.objectid import ObjectId
 # MAU imports
 from todo_text_editor import TodoTextEditor
 from emoji_picker import EmojiPicker
-from utils import VisibleCheckBox, clean_text_format, format_project_header, get_fa_icon
+from utils import (VisibleCheckBox, clean_text_format, format_project_header, get_fa_icon,
+                   get_segmented_button_styles, get_theme_tokens)
 from i18n import tr
 from kanban_view import (
     KanbanBoardWidget, get_priority_meta, normalize_priority, populate_priority_combo
@@ -93,7 +94,7 @@ class ProjectTodoTab(QWidget):
                 font-size: 13px;
             }
         """)
-        self.search_input.addAction(
+        self.search_action = self.search_input.addAction(
             get_fa_icon("magnifying-glass", color="#9cdcfe", size=14),
             QLineEdit.LeadingPosition,
         )
@@ -669,31 +670,10 @@ class ProjectTodoTab(QWidget):
                     self.current_todo_item = None
 
     def update_view_buttons(self, active_idx):
-        active_style = """
-            QPushButton {
-                background-color: #3b82f6;
-                color: #ffffff;
-                font-weight: bold;
-                border: 1px solid #2563eb;
-                border-radius: 6px;
-                padding: 4px 14px;
-                font-size: 12px;
-            }
-        """
-        inactive_style = """
-            QPushButton {
-                background-color: rgba(128, 128, 128, 0.12);
-                border: 1px solid rgba(128, 128, 128, 0.25);
-                border-radius: 6px;
-                padding: 4px 14px;
-                font-size: 12px;
-            }
-            QPushButton:hover {
-                background-color: rgba(128, 128, 128, 0.22);
-            }
-        """
+        tokens = get_theme_tokens(self)
+        active_style, inactive_style = get_segmented_button_styles(self, pad_h=14)
         if active_idx == 0:
-            self.btn_view_list.setIcon(get_fa_icon("list", color="#ffffff", size=14))
+            self.btn_view_list.setIcon(get_fa_icon("list", color=tokens["accent_fg"], size=14))
             self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#9cdcfe", size=14))
             self.btn_view_list.setStyleSheet(active_style)
             self.btn_view_board.setStyleSheet(inactive_style)
@@ -701,7 +681,7 @@ class ProjectTodoTab(QWidget):
             self.add_column_btn.setEnabled(False)
         else:
             self.btn_view_list.setIcon(get_fa_icon("list", color="#9cdcfe", size=14))
-            self.btn_view_board.setIcon(get_fa_icon("table-columns", color="#ffffff", size=14))
+            self.btn_view_board.setIcon(get_fa_icon("table-columns", color=tokens["accent_fg"], size=14))
             self.btn_view_list.setStyleSheet(inactive_style)
             self.btn_view_board.setStyleSheet(active_style)
             self.add_column_btn.setVisible(True)
@@ -752,7 +732,7 @@ class ProjectTodoTab(QWidget):
             self.filter_action.setIcon(get_fa_icon("filter", color="#9cdcfe", size=14))
             self.filter_action.setToolTip(tr("filter_by_column", "Filter by column"))
         else:
-            self.filter_action.setIcon(get_fa_icon("filter", color="#3b82f6", size=14))
+            self.filter_action.setIcon(get_fa_icon("filter", color=get_theme_tokens(self)["accent"], size=14))
             self.filter_action.setToolTip(
                 f"{tr('filter_by_column', 'Filter by column')}: {self._selected_column_filter}"
             )
@@ -881,6 +861,28 @@ class ProjectTodoTab(QWidget):
                 self.main_window.show_snackbar(tr("nothing_to_copy"), 2500)
             elif hasattr(self.main_window, "statusBar"):
                 self.main_window.statusBar().showMessage(tr("nothing_to_copy"), 2500)
+
+    def _refresh_theme_icons(self):
+        if hasattr(self, "search_action"):
+            self.search_action.setIcon(get_fa_icon("magnifying-glass", color="#9cdcfe", size=14))
+        for attr, icon_name in (
+            ("top_add_task_btn", "plus"),
+            ("add_column_btn", "table-columns"),
+            ("checkbox_button", "plus"),
+            ("clean_button", "broom"),
+            ("copy_btn", "copy"),
+        ):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setIcon(get_fa_icon(icon_name, color="#9cdcfe", size=14))
+        if hasattr(self, "view_stack"):
+            self.update_view_buttons(self.view_stack.currentIndex())
+        self._update_filter_action_ui()
+
+    def changeEvent(self, event):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange, QEvent.StyleChange):
+            self._refresh_theme_icons()
+        super().changeEvent(event)
 
     def update_project_name(self, name):
         """Actualiza el encabezado contextual con el nombre del proyecto."""

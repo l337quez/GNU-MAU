@@ -51,7 +51,8 @@ from tools import CurlWrapperTab
 from utils import (get_resource_path, clean_text_format, is_windows,
                    get_storage_dir, get_mongita_dir, get_config_path,
                    load_config, save_config, get_theme_stylesheet, get_data_dir, get_fa_icon,
-                   is_dark_theme, normalize_visible_tabs)
+                   get_back_button_stylesheet, get_theme_tokens,
+                   is_dark_theme, is_monochrome_dark_theme, normalize_theme, normalize_visible_tabs)
 from i18n import tr, set_language
 
 
@@ -602,19 +603,7 @@ class MainWindow(QMainWindow):
         self.tools_button.setIconSize(QSize(16, 16))
         self.tools_button.setFixedHeight(35)
         self.tools_button.setCursor(Qt.PointingHandCursor)
-        self.tools_button.setStyleSheet("""
-            QPushButton {
-                background-color: #34495e;
-                color: white;
-                border-radius: 5px;
-                font-weight: bold;
-                font-size: 14px;
-                margin-bottom: 10px;
-            }
-            QPushButton:hover {
-                background-color: #2c3e50;
-            }
-        """)
+        self.tools_button.setStyleSheet(get_back_button_stylesheet(self, margin_bottom=10))
         self.tools_button.clicked.connect(self.toggle_tools_view)
         self.tools_button.hide()
         
@@ -999,6 +988,27 @@ class MainWindow(QMainWindow):
             }
         """)
 
+    def _refresh_tools_button_style(self):
+        if not hasattr(self, "tools_button") or not hasattr(self, "stacked_widget"):
+            return
+        if self.stacked_widget.currentIndex() == 1:
+            tokens = get_theme_tokens(self)
+            self.tools_button.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {tokens['accent']};
+                    color: {tokens['accent_fg']};
+                    border-radius: 5px;
+                    font-weight: bold;
+                    font-size: 14px;
+                    margin-bottom: 10px;
+                }}
+                QPushButton:hover {{
+                    background-color: {tokens['accent_hover']};
+                }}
+            """)
+        else:
+            self.tools_button.setStyleSheet(get_back_button_stylesheet(self, margin_bottom=10))
+
     def apply_theme(self, theme_name):
         """
         Apply a theme to the whole application.
@@ -1007,11 +1017,32 @@ class MainWindow(QMainWindow):
         stylesheet = get_theme_stylesheet(theme_name)
         if stylesheet is None:
             return False
+        self._theme_name = normalize_theme(theme_name)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setProperty("mau_theme", self._theme_name)
         self._dark_theme = is_dark_theme(theme_name)
         self.setStyleSheet(stylesheet)
         # Re-pintar iconos/colores del sidebar según el tema (blanco en oscuro, gris en claro)
         if hasattr(self, "settings_btn") and hasattr(self, "dock_widget"):
             self._apply_sidebar_orientation()
+        self._refresh_tools_button_style()
+        if hasattr(self, "setting_tab") and hasattr(self.setting_tab, "_apply_theme_styles"):
+            self.setting_tab._apply_theme_styles()
+        if hasattr(self, "about_tab") and hasattr(self.about_tab, "_apply_theme_styles"):
+            self.about_tab._apply_theme_styles()
+        pname = getattr(self, "current_project_name", "")
+        for attr in (
+            "project_info_tab",
+            "project_todo_tab",
+            "project_note_tab",
+            "project_vault_tab",
+            "project_diagram_tab",
+            "project_reminder_tab",
+        ):
+            tab = getattr(self, attr, None)
+            if tab is not None and hasattr(tab, "update_project_name"):
+                tab.update_project_name(pname)
         if hasattr(self, "project_diagram_tab") and hasattr(self.project_diagram_tab, "scene"):
             self.project_diagram_tab.scene.update()
             self.project_diagram_tab.view.viewport().update()
@@ -1023,6 +1054,8 @@ class MainWindow(QMainWindow):
 
     def _sidebar_muted_fg(self):
         """Color gris sutil adaptativo para utilidades del sidebar (>, Configuración, About)."""
+        if is_monochrome_dark_theme(self):
+            return "#9a9a9a"
         return "#94a3b8" if getattr(self, "_dark_theme", True) else "#64748b"
 
     def _circle_utility_btn_qss(self, size: int = 32, *, subtle_bg: bool = False) -> str:
@@ -1739,40 +1772,17 @@ class MainWindow(QMainWindow):
             # Switch to tools
             self.stacked_widget.setCurrentIndex(1)
             self.tools_button.setText(tr("back_to_projects"))
-            self.tools_button.setIcon(get_fa_icon("arrow-left", color="#ffffff", size=16))
+            tokens = get_theme_tokens(self)
+            self.tools_button.setIcon(get_fa_icon("arrow-left", color=tokens["accent_fg"], size=16))
             self.tools_button.setIconSize(QSize(16, 16))
-            self.tools_button.setStyleSheet("""
-                QPushButton {
-                    background-color: #3498db;
-                    color: white;
-                    border-radius: 5px;
-                    font-weight: bold;
-                    font-size: 14px;
-                    margin-bottom: 10px;
-                }
-                QPushButton:hover {
-                    background-color: #2980b9;
-                }
-            """)
+            self._refresh_tools_button_style()
         else:
             # Switch to projects
             self.stacked_widget.setCurrentIndex(0)
             self.tools_button.setText(tr("tools_btn"))
-            self.tools_button.setIcon(get_fa_icon("rocket", color="#ffffff", size=16))
+            self.tools_button.setIcon(get_fa_icon("rocket", color=get_theme_tokens(self)["back_btn_fg"], size=16))
             self.tools_button.setIconSize(QSize(16, 16))
-            self.tools_button.setStyleSheet("""
-                QPushButton {
-                    background-color: #34495e;
-                    color: white;
-                    border-radius: 5px;
-                    font-weight: bold;
-                    font-size: 14px;
-                    margin-bottom: 10px;
-                }
-                QPushButton:hover {
-                    background-color: #2c3e50;
-                }
-            """)
+            self._refresh_tools_button_style()
 
 if __name__ == "__main__":
     if is_windows():

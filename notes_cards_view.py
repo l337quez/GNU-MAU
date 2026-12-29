@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 from bson.objectid import ObjectId
 
 from todo_text_editor import TodoTextEditor
-from utils import VisibleCheckBox, get_fa_icon
+from utils import VisibleCheckBox, get_fa_icon, get_theme_tokens, is_monochrome_dark_theme
 from i18n import tr
 
 
@@ -65,12 +65,14 @@ def _get_card_palette(widget) -> dict:
     win_color = _get_effective_window_color(widget)
     is_dark = _is_dark_widget(widget)
 
+    mono = is_monochrome_dark_theme(widget)
+    tokens = get_theme_tokens(widget)
     if is_dark:
         card_bg = _blend_colors(win_color, QColor("#ffffff"), 0.07)
         card_bg.setAlpha(255)
         hover_bg = _blend_colors(win_color, QColor("#ffffff"), 0.115)
         hover_bg.setAlpha(255)
-        selected_bg = _blend_colors(card_bg, QColor("#3b82f6"), 0.18)
+        selected_bg = _blend_colors(card_bg, QColor(tokens["accent"]), 0.16 if mono else 0.18)
         selected_bg.setAlpha(255)
         return {
             "is_dark": True,
@@ -82,14 +84,14 @@ def _get_card_palette(widget) -> dict:
             "shadow": QColor(0, 0, 0, 80),
             "divider": QColor(255, 255, 255, 22),
             "title_fg": "#f3f4f6",
-            "body_fg": "#cbd5e1",
-            "meta_fg": "#94a3b8",
-            "icon_fg": "#94a3b8",
+            "body_fg": "#e2e2e2" if mono else "#cbd5e1",
+            "meta_fg": tokens["icon_muted"],
+            "icon_fg": tokens["icon_muted"],
             "icon_hover_bg": "rgba(255, 255, 255, 0.10)",
-            "pill_bg": "rgba(148, 163, 184, 0.15)",
-            "pill_fg": "#cbd5e1",
-            "pin_pill_bg": "rgba(59, 130, 246, 0.22)",
-            "pin_pill_fg": "#93c5fd",
+            "pill_bg": "rgba(255, 255, 255, 0.12)" if mono else "rgba(148, 163, 184, 0.15)",
+            "pill_fg": "#e5e5e5" if mono else "#cbd5e1",
+            "pin_pill_bg": tokens["accent_soft_bg"],
+            "pin_pill_fg": tokens["accent_soft_fg"],
         }
 
     card_bg = _blend_colors(win_color, QColor("#ffffff"), 0.88)
@@ -433,7 +435,8 @@ class NoteCardWidget(QFrame):
         for btn in (self.pin_btn, self.copy_btn, self.edit_btn):
             btn.setStyleSheet(action_qss)
 
-        pin_color = "#3b82f6" if is_pinned else pal["icon_fg"]
+        tokens = get_theme_tokens(self)
+        pin_color = tokens["accent"] if is_pinned else pal["icon_fg"]
         self.pin_btn.setIcon(get_fa_icon("thumbtack", color=pin_color, size=13))
         self.pin_btn.setToolTip(tr("unpin_note", "Unpin note") if is_pinned else tr("pin_note", "Pin note"))
 
@@ -505,10 +508,11 @@ class NoteCardWidget(QFrame):
         painter.drawRoundedRect(shadow_rect, radius, radius)
 
         # Card surface
+        tokens = get_theme_tokens(self)
         is_checked = self.checkbox.isChecked()
         if is_checked:
             bg_color = pal["selected_bg"]
-            border_color = QColor("#3b82f6")
+            border_color = QColor(tokens["accent"])
             border_width = 1.6
         elif self._hovered:
             bg_color = pal["hover_bg"]
@@ -524,9 +528,9 @@ class NoteCardWidget(QFrame):
 
         painter.fillPath(card_path, QBrush(bg_color))
 
-        # Top accent stripe (explicit color, or blue when pinned)
+        # Top accent stripe (explicit color, or theme accent when pinned)
         raw_color = (self.note_data.get("color") or "").strip()
-        accent_hex = raw_color if raw_color else ("#3b82f6" if self.note_data.get("pinned") else "")
+        accent_hex = raw_color if raw_color else (tokens["accent"] if self.note_data.get("pinned") else "")
         if accent_hex:
             painter.save()
             painter.setClipPath(card_path)
@@ -671,20 +675,23 @@ class NoteCardDialog(QDialog):
         self._update_color_buttons_style()
 
     def _update_pin_button_style(self):
-        is_dark = _is_dark_widget(self.parentWidget() or self)
+        ref = self.parentWidget() or self
+        is_dark = _is_dark_widget(ref)
+        tokens = get_theme_tokens(ref)
         if self._is_pinned:
             self.pin_toggle_btn.setText(tr("unpin_note", "Unpin note"))
-            self.pin_toggle_btn.setIcon(get_fa_icon("thumbtack", color="#ffffff", size=13))
+            self.pin_toggle_btn.setIcon(get_fa_icon("thumbtack", color=tokens["accent_fg"], size=13))
             self.pin_toggle_btn.setStyleSheet(
-                "QPushButton { background-color: #3b82f6; color: #ffffff; border: 1px solid #2563eb; "
+                f"QPushButton {{ background-color: {tokens['accent']}; color: {tokens['accent_fg']}; "
+                f"border: 1px solid {tokens['accent_border']}; "
                 "border-radius: 8px; padding: 4px 12px; font-weight: 600; font-size: 12px; }"
-                "QPushButton:hover { background-color: #2563eb; }"
+                f"QPushButton:hover {{ background-color: {tokens['accent_hover']}; }}"
                 "QPushButton:pressed { padding: 4px 12px; }"
             )
         else:
-            fg = "#cbd5e1" if is_dark else "#475569"
-            border = "#475569" if is_dark else "#cbd5e1"
-            bg = "#2b303b" if is_dark else "#f1f5f9"
+            fg = "#d4d4d4" if is_monochrome_dark_theme(ref) else ("#cbd5e1" if is_dark else "#475569")
+            border = "#4a4a4a" if is_monochrome_dark_theme(ref) else ("#475569" if is_dark else "#cbd5e1")
+            bg = "#282828" if is_monochrome_dark_theme(ref) else ("#2b303b" if is_dark else "#f1f5f9")
             self.pin_toggle_btn.setText(tr("pin_note", "Pin note"))
             self.pin_toggle_btn.setIcon(get_fa_icon("thumbtack", color=fg, size=13))
             self.pin_toggle_btn.setStyleSheet(
@@ -719,13 +726,16 @@ class NoteCardDialog(QDialog):
                 btn.setIcon(get_fa_icon("check", color="#ffffff", size=11) if is_active else get_fa_icon("", size=11))
 
     def _refresh_theme_styles(self):
-        win_col = _get_effective_window_color(self.parentWidget() or self)
-        is_dark = _is_dark_widget(self.parentWidget() or self)
+        ref = self.parentWidget() or self
+        win_col = _get_effective_window_color(ref)
+        is_dark = _is_dark_widget(ref)
+        mono = is_monochrome_dark_theme(ref)
+        tokens = get_theme_tokens(ref)
         if is_dark:
             input_bg = _blend_colors(win_col, QColor("#ffffff"), 0.06).name()
-            input_border = "#475569"
-            fg = "#f1f5f9"
-            muted = "#94a3b8"
+            input_border = "#484848" if mono else "#475569"
+            fg = "#f0f0f0" if mono else "#f1f5f9"
+            muted = tokens["icon_muted"]
         else:
             input_bg = "#ffffff"
             input_border = "#cbd5e1"
@@ -735,7 +745,7 @@ class NoteCardDialog(QDialog):
         self.title_input.setStyleSheet(
             f"QLineEdit {{ background-color: {input_bg}; color: {fg}; "
             f"border: 1px solid {input_border}; border-radius: 8px; padding: 6px 12px; }}"
-            "QLineEdit:focus { border: 2px solid #3b82f6; }"
+            f"QLineEdit:focus {{ border: 2px solid {tokens['accent']}; }}"
         )
         self.editor.setStyleSheet(
             f"QTextEdit {{ background-color: {input_bg}; color: {fg}; "
@@ -744,9 +754,9 @@ class NoteCardDialog(QDialog):
         )
         self.color_label.setStyleSheet(f"color: {muted}; background: transparent;")
         self.save_btn.setStyleSheet(
-            "QPushButton { background-color: #3b82f6; color: #ffffff; font-weight: bold; "
-            "border: 1px solid #2563eb; border-radius: 7px; padding: 6px 18px; }"
-            "QPushButton:hover { background-color: #2563eb; }"
+            f"QPushButton {{ background-color: {tokens['accent']}; color: {tokens['accent_fg']}; font-weight: bold; "
+            f"border: 1px solid {tokens['accent_border']}; border-radius: 7px; padding: 6px 18px; }}"
+            f"QPushButton:hover {{ background-color: {tokens['accent_hover']}; }}"
             "QPushButton:pressed { padding: 6px 18px; }"
         )
         self.cancel_btn.setStyleSheet(
@@ -898,9 +908,10 @@ class NotesCardGridWidget(QWidget):
         empty_layout.setAlignment(Qt.AlignCenter)
         empty_layout.setSpacing(12)
 
+        muted_empty = get_theme_tokens(self)["icon_muted"]
         self.empty_icon_label = QLabel()
         self.empty_icon_label.setAlignment(Qt.AlignCenter)
-        self.empty_icon_label.setPixmap(get_fa_icon("note-sticky", color="#94a3b8", size=42).pixmap(42, 42))
+        self.empty_icon_label.setPixmap(get_fa_icon("note-sticky", color=muted_empty, size=42).pixmap(42, 42))
         empty_layout.addWidget(self.empty_icon_label)
 
         self.empty_text_label = QLabel(tr("note_cards_empty", "No quick notes yet. Click 'New note' to create one."))
@@ -909,11 +920,21 @@ class NotesCardGridWidget(QWidget):
         empty_font = QFont("Segoe UI", 11)
         empty_font.setPixelSize(14)
         self.empty_text_label.setFont(empty_font)
-        self.empty_text_label.setStyleSheet("color: #94a3b8; background: transparent;")
+        self.empty_text_label.setStyleSheet(f"color: {muted_empty}; background: transparent;")
         empty_layout.addWidget(self.empty_text_label)
 
         self.empty_widget.setVisible(False)
         main_layout.addWidget(self.empty_widget, stretch=1)
+
+    def refresh_theme_styles(self):
+        muted_empty = get_theme_tokens(self)["icon_muted"]
+        if hasattr(self, "empty_icon_label"):
+            self.empty_icon_label.setPixmap(get_fa_icon("note-sticky", color=muted_empty, size=42).pixmap(42, 42))
+        if hasattr(self, "empty_text_label"):
+            self.empty_text_label.setStyleSheet(f"color: {muted_empty}; background: transparent;")
+        for card in self._card_widgets:
+            card._apply_theme_styles()
+            card.update()
 
     def set_project_id(self, project_id):
         self.project_id = str(project_id) if project_id else None

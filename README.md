@@ -49,7 +49,7 @@
   - `Ctrl+F`: enfocar el buscador de la pestaña actual.
   - `Ctrl+S`: guardar inmediatamente.
   - `Ctrl+N`: crear un nuevo elemento según la pestaña activa.
-- **5 temas incluidos:** `Light Theme`, `Dark Theme`, `Tokyo Night`, `Arctic Mist` y `Solarized Light`.
+- **6 temas incluidos:** `Light Theme`, `Dark Theme`, `Cobalt Dark`, `Tokyo Night`, `Arctic Mist` y `Solarized Light`.
 - **Idiomas:** interfaz bilingüe en **Español** e **Inglés** (`i18n.py`).
 - **Pestañas configurables:** muestra u oculta pestañas desde *Configuración* (`Proyecto` permanece siempre visible).
 - **Exportar e importar en `.zip`:** migra o respalda tus colecciones Mongita y archivos de `storage/` en un único `.zip` con modo **Fusionar sin borrar** o **Reemplazar todo** (con respaldo automático previo en `backup_before_update/`).
