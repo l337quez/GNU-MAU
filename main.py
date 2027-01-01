@@ -146,36 +146,38 @@ class ProjectDockWidget(QDockWidget):
 
 
 class ProjectSidebarListWidget(QListWidget):
-    """QListWidget reordenable por drag & drop en modo lista, rail colapsado y horizontal."""
+    """QListWidget reordenable directamente con el ratón en modo lista, rail colapsado y horizontal."""
 
     reordered = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._drag_start_pos = None
+        self._drag_src_row = -1
+        self._is_dragging = False
+        self._drop_row = -1
         self._ensure_drag_drop_config()
 
     def _ensure_drag_drop_config(self):
         self.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.setDragEnabled(True)
-        self.setAcceptDrops(True)
-        self.setDropIndicatorShown(True)
-        self.setDragDropOverwriteMode(False)
-        self.setDragDropMode(QAbstractItemView.InternalMove)
-        self.setDefaultDropAction(Qt.MoveAction)
+        self.setDragEnabled(False)
+        self.setAcceptDrops(False)
+        self.setDropIndicatorShown(False)
+        self.setDragDropMode(QAbstractItemView.NoDragDrop)
 
-    def dragEnterEvent(self, event):
-        if event.source() is self:
-            event.acceptProposedAction()
-        else:
-            super().dragEnterEvent(event)
-
-    def dragMoveEvent(self, event):
-        if event.source() is self:
-            if self.viewMode() == QListWidget.ListMode:
-                super().dragMoveEvent(event)
-            event.acceptProposedAction()
-        else:
-            super().dragMoveEvent(event)
+    def _compute_drop_row(self, pos) -> int:
+        count = self.count()
+        if count == 0:
+            return 0
+        horizontal = self.flow() == QListWidget.LeftToRight
+        for i in range(count):
+            rect = self.visualItemRect(self.item(i))
+            if not rect.isValid():
+                continue
+            center = rect.center()
+            if (pos.x() < center.x()) if horizontal else (pos.y() < center.y()):
+                return i
+        return count
 
     def move_row_to_point(self, src_row: int, pos) -> bool:
         """Reordena el ítem de `src_row` según la coordenada `pos` sin destruir el QListWidgetItem."""
@@ -183,24 +185,7 @@ class ProjectSidebarListWidget(QListWidget):
         if src_row < 0 or src_row >= count:
             return False
 
-        target_item = self.itemAt(pos)
-        if target_item is not None:
-            dst_row = self.row(target_item)
-            rect = self.visualItemRect(target_item)
-            if self.flow() == QListWidget.LeftToRight:
-                if pos.x() > rect.center().x():
-                    dst_row += 1
-            elif pos.y() > rect.center().y():
-                dst_row += 1
-        elif count == 0:
-            dst_row = 0
-        else:
-            first_rect = self.visualItemRect(self.item(0))
-            if self.flow() == QListWidget.LeftToRight:
-                dst_row = 0 if pos.x() < first_rect.left() else count
-            else:
-                dst_row = 0 if pos.y() < first_rect.top() else count
-
+        dst_row = self._compute_drop_row(pos)
         if dst_row == src_row or dst_row == src_row + 1:
             return False
 
@@ -214,17 +199,94 @@ class ProjectSidebarListWidget(QListWidget):
         if self.viewMode() == QListWidget.IconMode:
             self.doItemsLayout()
         self.reordered.emit()
+        self.itemClicked.emit(item)
         return True
 
-    def dropEvent(self, event):
-        if event.source() is not self:
-            super().dropEvent(event)
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.count() > 1:
+            pos = event.position().toPoint()
+            item = self.itemAt(pos)
+            if item is not None:
+                self._drag_start_pos = pos
+                self._drag_src_row = self.row(item)
+                self._is_dragging = False
+                self._drop_row = -1
+            else:
+                self._drag_start_pos = None
+                self._drag_src_row = -1
+        else:
+            self._drag_start_pos = None
+            self._drag_src_row = -1
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (event.buttons() & Qt.LeftButton) and self._drag_src_row >= 0 and self._drag_start_pos is not None:
+            pos = event.position().toPoint()
+            if not self._is_dragging:
+                threshold = max(6, QApplication.startDragDistance() // 2)
+                if (pos - self._drag_start_pos).manhattanLength() >= threshold:
+                    self._is_dragging = True
+                    self.viewport().setCursor(Qt.ClosedHandCursor)
+            if self._is_dragging:
+                self._drop_row = self._compute_drop_row(pos)
+                self.viewport().update()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._is_dragging:
+            src_row = self._drag_src_row
+            pos = event.position().toPoint()
+            self._drag_start_pos = None
+            self._drag_src_row = -1
+            self._is_dragging = False
+            self._drop_row = -1
+            self.viewport().unsetCursor()
+            self.viewport().update()
+            self.move_row_to_point(src_row, pos)
+            event.accept()
             return
-        selected = self.selectedItems()
-        src_row = self.row(selected[0]) if selected else self.currentRow()
-        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
-        self.move_row_to_point(src_row, pos)
-        event.accept()
+        self._drag_start_pos = None
+        self._drag_src_row = -1
+        self._is_dragging = False
+        self._drop_row = -1
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._is_dragging or self._drop_row < 0:
+            return
+        count = self.count()
+        if count == 0 or self._drop_row in (self._drag_src_row, self._drag_src_row + 1):
+            return
+
+        painter = QPainter(self.viewport())
+        painter.setRenderHint(QPainter.Antialiasing)
+        accent = QColor(get_theme_tokens(self)["accent"])
+        painter.setPen(QPen(accent, 2.0))
+        painter.setBrush(accent)
+
+        horizontal = self.flow() == QListWidget.LeftToRight
+        if self._drop_row < count:
+            rect = self.visualItemRect(self.item(self._drop_row))
+            coord = rect.left() if horizontal else rect.top()
+        else:
+            rect = self.visualItemRect(self.item(count - 1))
+            coord = rect.right() if horizontal else rect.bottom()
+
+        vw = self.viewport().width()
+        vh = self.viewport().height()
+        if horizontal:
+            x = max(2, min(vw - 3, coord))
+            y1, y2 = max(4, rect.top() + 4), min(vh - 4, rect.bottom() - 4)
+            painter.drawLine(x, y1, x, y2)
+            painter.drawEllipse(x - 3, y1 - 3, 6, 6)
+        else:
+            y = max(2, min(vh - 3, coord))
+            x1, x2 = 6, max(12, vw - 8)
+            painter.drawLine(x1, y, x2, y)
+            painter.drawEllipse(x1 - 3, y - 3, 6, 6)
+        painter.end()
 
 
 class Snackbar(QFrame):
