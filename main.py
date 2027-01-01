@@ -23,10 +23,10 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QBoxLayout
                                QWidget, QVBoxLayout, QHBoxLayout, QSystemTrayIcon,
                                QMenu, QListWidget, QScrollArea, QLabel,
                                QDockWidget, QListWidgetItem, QPushButton, QFrame,
-                               QDialog, QLineEdit)
+                               QDialog, QLineEdit, QAbstractItemView)
 from PySide6.QtGui import (QIcon, QAction, QPixmap, QMovie, QFontDatabase,
                            QPainter, QColor, QPen, QShortcut, QKeySequence)
-from PySide6.QtCore import Slot, Qt, QEvent, QTimer, QSize
+from PySide6.QtCore import Slot, Qt, QEvent, QTimer, QSize, Signal
 from PySide6.QtWidgets import QSizePolicy, QStackedWidget
 import sys, os, shutil
 from bson.objectid import ObjectId
@@ -145,6 +145,88 @@ class ProjectDockWidget(QDockWidget):
             self.setFloating(False)
 
 
+class ProjectSidebarListWidget(QListWidget):
+    """QListWidget reordenable por drag & drop en modo lista, rail colapsado y horizontal."""
+
+    reordered = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._ensure_drag_drop_config()
+
+    def _ensure_drag_drop_config(self):
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropOverwriteMode(False)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+
+    def dragEnterEvent(self, event):
+        if event.source() is self:
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.source() is self:
+            if self.viewMode() == QListWidget.ListMode:
+                super().dragMoveEvent(event)
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def move_row_to_point(self, src_row: int, pos) -> bool:
+        """Reordena el ítem de `src_row` según la coordenada `pos` sin destruir el QListWidgetItem."""
+        count = self.count()
+        if src_row < 0 or src_row >= count:
+            return False
+
+        target_item = self.itemAt(pos)
+        if target_item is not None:
+            dst_row = self.row(target_item)
+            rect = self.visualItemRect(target_item)
+            if self.flow() == QListWidget.LeftToRight:
+                if pos.x() > rect.center().x():
+                    dst_row += 1
+            elif pos.y() > rect.center().y():
+                dst_row += 1
+        elif count == 0:
+            dst_row = 0
+        else:
+            first_rect = self.visualItemRect(self.item(0))
+            if self.flow() == QListWidget.LeftToRight:
+                dst_row = 0 if pos.x() < first_rect.left() else count
+            else:
+                dst_row = 0 if pos.y() < first_rect.top() else count
+
+        if dst_row == src_row or dst_row == src_row + 1:
+            return False
+
+        item = self.takeItem(src_row)
+        if item is None:
+            return False
+        if src_row < dst_row:
+            dst_row -= 1
+        self.insertItem(dst_row, item)
+        self.setCurrentItem(item)
+        if self.viewMode() == QListWidget.IconMode:
+            self.doItemsLayout()
+        self.reordered.emit()
+        return True
+
+    def dropEvent(self, event):
+        if event.source() is not self:
+            super().dropEvent(event)
+            return
+        selected = self.selectedItems()
+        src_row = self.row(selected[0]) if selected else self.currentRow()
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        self.move_row_to_point(src_row, pos)
+        event.accept()
+
+
 class Snackbar(QFrame):
     """
     Modern floating snackbar notification displayed centered at the bottom of the window.
@@ -248,6 +330,7 @@ class GlobalSearchDialog(QDialog):
         entries: list[dict] = []
         db = self.main_window.db
         projects = list(db.projects.find())
+        projects.sort(key=lambda doc: (doc.get("sort_order") is None, doc.get("sort_order", 0)))
         proj_names = {str(p["_id"]): p.get("name", "") for p in projects}
 
         for p in projects:
@@ -558,10 +641,11 @@ class MainWindow(QMainWindow):
 
         self._setup_shortcuts()
 
-        self.project_list_widget = QListWidget()
+        self.project_list_widget = ProjectSidebarListWidget()
         self.project_list_widget.setIconSize(QSize(28, 28))
         self.project_list_widget.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.project_list_widget.setFrameShape(QFrame.NoFrame)
+        self.project_list_widget.reordered.connect(self._on_projects_reordered)
         self.project_list_widget.setContextMenuPolicy(Qt.CustomContextMenu)
         self.project_list_widget.customContextMenuRequested.connect(self._show_project_list_context_menu)
         self.project_list_widget.itemClicked.connect(self.display_project_info)
@@ -763,6 +847,7 @@ class MainWindow(QMainWindow):
             self.project_list_widget.setFlow(QListWidget.TopToBottom)
             self.project_list_widget.setWrapping(False)
             self.project_list_widget.setMovement(QListWidget.Static)
+            self.project_list_widget._ensure_drag_drop_config()
             self.project_list_widget.setResizeMode(QListWidget.Adjust)
             self.project_list_widget.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
             self.project_list_widget.setGridSize(QSize(SQUARE_SIZE, SQUARE_SIZE))
@@ -842,8 +927,9 @@ class MainWindow(QMainWindow):
             # Volver a la lista normal
             self.project_list_widget.setViewMode(QListWidget.ListMode)
             self.project_list_widget.setFlow(QListWidget.TopToBottom)
-            self.project_list_widget.setWrapping(True)
+            self.project_list_widget.setWrapping(False)
             self.project_list_widget.setMovement(QListWidget.Static)
+            self.project_list_widget._ensure_drag_drop_config()
             self.project_list_widget.setResizeMode(QListWidget.Fixed)
             self.project_list_widget.setGridSize(QSize())
             self.project_list_widget.setIconSize(QSize(28, 28))
@@ -937,6 +1023,7 @@ class MainWindow(QMainWindow):
         list_widget.setFlow(QListWidget.LeftToRight)
         list_widget.setWrapping(False)
         list_widget.setMovement(QListWidget.Static)
+        list_widget._ensure_drag_drop_config()
         list_widget.setResizeMode(QListWidget.Adjust)
         list_widget.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
         list_widget.setGridSize(QSize(SQUARE_SIZE, SQUARE_SIZE))
@@ -1382,13 +1469,46 @@ class MainWindow(QMainWindow):
         if hasattr(self, "tools_tab") and hasattr(self.tools_tab, "retranslate_ui"):
             self.tools_tab.retranslate_ui()
 
+    def _on_projects_reordered(self, *_args):
+        """Sincroniza punteros tras drag & drop en QListWidget y persiste el orden en Mongita."""
+        self._persist_project_order()
+
+    def _persist_project_order(self):
+        projects_collection = self.db.projects
+        refreshed_current = None
+        for idx in range(self.project_list_widget.count()):
+            item = self.project_list_widget.item(idx)
+            if item is None:
+                continue
+            item.setFlags((item.flags() | Qt.ItemIsDragEnabled) & ~Qt.ItemIsDropEnabled)
+            pid = item.data(Qt.UserRole)
+            if not pid:
+                continue
+            if pid == getattr(self, "current_project_id", None):
+                refreshed_current = item
+            try:
+                query_id = ObjectId(pid)
+            except Exception:
+                query_id = pid
+            try:
+                projects_collection.update_one(
+                    {"_id": query_id},
+                    {"$set": {"sort_order": idx}},
+                )
+            except Exception as e:
+                print(f"Error guardando orden de proyecto {pid}: {e}")
+        if refreshed_current is not None:
+            self.current_project_item = refreshed_current
+
     def load_projects(self):
         self.gif_labels = []
+        self._gif_labels_by_id = {}
         projects_collection = self.db.projects
-        projects = projects_collection.find()
-        
+        projects = list(projects_collection.find())
+        projects.sort(key=lambda doc: (doc.get("sort_order") is None, doc.get("sort_order", 0)))
+
         self.project_list_widget.clear()
-        
+
         for project in projects:
             desc = project.get('description', '').strip()
             # Truncado elegante y completo con tooltip
@@ -1398,16 +1518,17 @@ class MainWindow(QMainWindow):
                 short_desc = desc
             display_text = f"{project['name']}: {short_desc}" if short_desc else project['name']
             item = QListWidgetItem(display_text)
+            item.setFlags((item.flags() | Qt.ItemIsDragEnabled) & ~Qt.ItemIsDropEnabled)
             item.setData(Qt.UserRole + 2, display_text)
             item.setToolTip(f"{project['name']}\n{desc}" if desc else project['name'])
-            if getattr(self, "is_sidebar_collapsed", False):
+            if getattr(self, "is_sidebar_collapsed", False) or getattr(self, "sidebar_is_horizontal", False):
                 item.setText("")
-            
-            project_id = str(project["_id"]) 
-            item.setData(Qt.UserRole, project_id) 
+
+            project_id = str(project["_id"])
+            item.setData(Qt.UserRole, project_id)
 
             icon_path = project.get('icon_path', "assets/project_images/default_icon.png")
-            item.setData(Qt.UserRole + 1, icon_path) 
+            item.setData(Qt.UserRole + 1, icon_path)
 
             project_folder_path = os.path.join(self.storage_dir, project_id)
             if not os.path.exists(project_folder_path):
@@ -1418,12 +1539,13 @@ class MainWindow(QMainWindow):
 
             if icon_path.endswith('.gif'):
                 gif_label = GIFLabel(icon_path)
+                self._gif_labels_by_id[project_id] = gif_label
                 self.gif_labels.append((item, gif_label))
                 item.setIcon(square_icon(gif_label.currentPixmap()))
             else:
                 resolved = get_resource_path(icon_path)
                 item.setIcon(square_icon(QPixmap(resolved)))
-            
+
             item.icon_path = icon_path
             self.project_list_widget.addItem(item)
 
@@ -1433,7 +1555,17 @@ class MainWindow(QMainWindow):
             self.display_project_info(first_project_item)
 
     def update_gif_icons(self):
-        for item, gif_label in self.gif_labels:
+        gif_map = getattr(self, "_gif_labels_by_id", None)
+        if not gif_map:
+            return
+        for i in range(self.project_list_widget.count()):
+            item = self.project_list_widget.item(i)
+            if item is None:
+                continue
+            pid = item.data(Qt.UserRole)
+            gif_label = gif_map.get(pid)
+            if gif_label is None:
+                continue
             try:
                 pix = gif_label.currentPixmap()
                 if pix and not pix.isNull():
@@ -1710,19 +1842,14 @@ class MainWindow(QMainWindow):
                     item.setData(Qt.UserRole + 1, icon_path)
                     
                     if icon_path.endswith('.gif'):
-                        found = False
-                        for idx, (existing_item, existing_gif_label) in enumerate(self.gif_labels):
-                            if existing_item == item:
-                                existing_gif_label = GIFLabel(icon_path) 
-                                self.gif_labels[idx] = (item, existing_gif_label)
-                                item.setIcon(square_icon(existing_gif_label.currentPixmap()))
-                                found = True
-                                break
-                        if not found: 
-                            gif_label = GIFLabel(icon_path)
-                            self.gif_labels.append((item, gif_label))
-                            item.setIcon(square_icon(gif_label.currentPixmap()))
+                        gif_label = GIFLabel(icon_path)
+                        if not hasattr(self, "_gif_labels_by_id"):
+                            self._gif_labels_by_id = {}
+                        self._gif_labels_by_id[self.current_project_id] = gif_label
+                        item.setIcon(square_icon(gif_label.currentPixmap()))
                     else:
+                        if hasattr(self, "_gif_labels_by_id"):
+                            self._gif_labels_by_id.pop(self.current_project_id, None)
                         item.setIcon(square_icon(QPixmap(get_resource_path(icon_path))))
                     item.icon_path = icon_path 
                     break

@@ -340,14 +340,22 @@ class ProjectTab(QWidget):
                 "name": project_name,
                 "description": project_description,
                 "info": self.main_window.current_project_info,
-                "icon_path": default_path
+                "icon_path": default_path,
+                "sort_order": self.main_window.project_list_widget.count(),
             }
             result = projects_collection.insert_one(project_doc)
             self.main_window.current_project_id = str(result.inserted_id)
             self.main_window.current_project_name = project_name
             self.main_window.current_project_description = project_description
 
-            new_item = QListWidgetItem(f"{project_name}: {project_description[:8]}...")
+            short_desc = (project_description[:28] + "...") if len(project_description) > 30 else project_description
+            display_text = f"{project_name}: {short_desc}" if short_desc else project_name
+            new_item = QListWidgetItem(display_text)
+            new_item.setFlags((new_item.flags() | Qt.ItemIsDragEnabled) & ~Qt.ItemIsDropEnabled)
+            new_item.setData(Qt.UserRole + 2, display_text)
+            new_item.setToolTip(f"{project_name}\n{project_description}" if project_description else project_name)
+            if getattr(self.main_window, "is_sidebar_collapsed", False) or getattr(self.main_window, "sidebar_is_horizontal", False):
+                new_item.setText("")
             new_item.setIcon(QIcon(default_path))
             new_item.setData(Qt.UserRole, self.main_window.current_project_id)
             new_item.setData(Qt.UserRole + 1, default_path)
@@ -372,7 +380,13 @@ class ProjectTab(QWidget):
 
             self.main_window.current_project_name = project_name
             self.main_window.current_project_description = project_description
-            self.main_window.current_project_item.setText(f"{project_name}: {project_description[:8]}...")
+            short_desc = (project_description[:28] + "...") if len(project_description) > 30 else project_description
+            display_text = f"{project_name}: {short_desc}" if short_desc else project_name
+            cur_item = self.main_window.current_project_item
+            cur_item.setData(Qt.UserRole + 2, display_text)
+            cur_item.setToolTip(f"{project_name}\n{project_description}" if project_description else project_name)
+            if not (getattr(self.main_window, "is_sidebar_collapsed", False) or getattr(self.main_window, "sidebar_is_horizontal", False)):
+                cur_item.setText(display_text)
 
         self.main_window.statusBar().showMessage(f"Project '{project_name}' saved!", 3000)
 
